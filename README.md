@@ -144,6 +144,22 @@ turns it all off. `node tools/bridge-peek.mjs` shows what the scribe sees.
 
 **Record from your phone (in-person meetings).** Open the 📱 link at the bottom of the sidebar on your phone — `https://<mac-lan-ip>:3124/phone`, same wifi. The first time, Safari warns about the certificate (it's self-signed, made on your Mac); tap *Show Details → visit this website*. Tap **Record**, put the phone on the table, keep the screen on. The phone only streams audio; the Mac transcribes, identifies speakers and writes the notes as usual. Everyone in the room is one audio channel, so you show up as a Speaker too — name the chips after. Calls running *on* the phone can't be recorded (iOS blocks it). Locking the screen pauses the mic; the gap is kept as silence.
 
+## iPhone app (fully on the phone)
+
+`ios/` is a native iPhone app that does the whole thing on the phone, no Mac:
+records (keeps going with the screen locked), transcribes with Apple's
+on-device speech recognition, and writes notes with Apple's on-device model
+(Apple Intelligence). Meetings are plain files in the app's folder in the
+Files app. Needs iOS 26 and an Apple Intelligence phone. No speaker names yet.
+
+```bash
+cd ios && xcodegen generate
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+xcodebuild -project Scribe.xcodeproj -scheme Scribe -destination 'generic/platform=iOS' \
+  -derivedDataPath build -allowProvisioningUpdates build
+xcrun devicectl device install app --device <device-id> build/Build/Products/Debug-iphoneos/Scribe.app
+```
+
 ## Configuration
 
 Edit `data/config.json` (created on first run):

@@ -1,0 +1,42 @@
+# xcodegen spec — `xcodegen generate` in this dir → Scribe.xcodeproj
+# clawd scribe for iPhone: records, transcribes (Apple on-device speech) and
+# writes notes (Apple on-device model). Nothing leaves the phone.
+name: Scribe
+options:
+  bundleIdPrefix: com.clawd.scribe
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: XX7QP5899Z
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Scribe:
+    type: application
+    platform: iOS
+    sources:
+      - path: Scribe
+    info:
+      path: Scribe/Info.plist
+      properties:
+        CFBundleDisplayName: scribe
+        CFBundleName: Scribe
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        NSMicrophoneUsageDescription: scribe records your meeting. Audio stays on this phone.
+        NSSpeechRecognitionUsageDescription: scribe turns the meeting into text on this phone.
+        NSCalendarsFullAccessUsageDescription: scribe names a recording after the calendar event you're in.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.clawd.scribe.ios
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

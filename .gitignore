@@ -4,3 +4,5 @@ native/audiocap
 native/meetwatch
 native/calpeek
 .DS_Store
+ios/build/
+ios/*.xcodeproj/
