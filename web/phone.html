@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>scribe · phone</title>
+  <link rel="icon" type="image/png" href="mascot.png" />
+  <link rel="apple-touch-icon" href="mascot.png" />
+  <style>
+    :root {
+      --bg: #f7f1e4; --bg2: #efe7d4; --line: #d9cab0; --text: #261f19;
+      --dim: #8d7e69; --accent: #b0542f; --red: #c14e3c; --green: #5d8f55;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+      font: 16px/1.45 -apple-system, "SF Pro Text", Helvetica, sans-serif;
+      background: var(--bg); color: var(--text);
+      max-width: 640px; margin: 0 auto;
+    }
+    .hidden { display: none !important; }
+    header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+    header img { width: 36px; height: 36px; }
+    header b { font-size: 18px; }
+    header a { margin-left: auto; color: var(--dim); font-size: 14px; }
+    input, textarea {
+      width: 100%; font: inherit; color: var(--text); background: #fff8;
+      border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+    }
+    textarea { min-height: 110px; resize: vertical; }
+    button {
+      font: inherit; border: 0; border-radius: 12px; padding: 14px; width: 100%;
+      cursor: pointer; -webkit-tap-highlight-color: transparent;
+    }
+    #recordBtn { background: var(--red); color: #fff; font-size: 20px; font-weight: 600; margin-top: 10px; padding: 20px; }
+    #stopBtn { background: var(--text); color: #fff; font-size: 18px; font-weight: 600; }
+    #genBtn { background: var(--accent); color: #fff; font-weight: 600; }
+    button:disabled { opacity: .5; }
+    #calHint { color: var(--dim); font-size: 14px; margin-top: 6px; }
+    .row { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; }
+    .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--red); animation: pulse 1.2s infinite; }
+    @keyframes pulse { 50% { opacity: .3; } }
+    #timer { font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; }
+    #meter { flex: 1; height: 8px; background: var(--bg2); border-radius: 4px; overflow: hidden; }
+    #bar { height: 100%; width: 0; background: var(--green); transition: width .1s; }
+    #msg { font-size: 14px; color: var(--red); margin: 8px 0; min-height: 1em; }
+    #msg.ok { color: var(--dim); }
+    h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); margin: 18px 0 6px; }
+    #transcript { font-size: 15px; }
+    #transcript p { margin: 0 0 8px; }
+    #transcript .t { color: var(--dim); font-size: 12px; margin-right: 6px; }
+    #summary { white-space: pre-wrap; font-size: 15px; background: #fff8; border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+    .note { font-size: 13px; color: var(--dim); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="mascot.png" alt="" /><b>scribe</b>
+    <a href="/">all meetings →</a>
+  </header>
+
+  <section id="idle">
+    <input id="title" placeholder="Meeting title (optional)" autocomplete="off" />
+    <div id="calHint" class="hidden"></div>
+    <button id="recordBtn">● Record</button>
+    <div class="note">Put the phone on the table. Keep this page open and the screen on.</div>
+  </section>
+
+  <section id="live" class="hidden">
+    <div class="row">
+      <span class="dot"></span><span id="timer">0:00</span>
+      <div id="meter"><div id="bar"></div></div>
+    </div>
+    <div id="liveTitle" style="font-weight:600"></div>
+    <button id="stopBtn">■ Stop</button>
+  </section>
+
+  <div id="msg"></div>
+
+  <section id="meeting" class="hidden">
+    <h3>My notes</h3>
+    <textarea id="notes" placeholder="Rough notes — fragments are fine"></textarea>
+    <div id="after" class="hidden">
+      <h3>Notes</h3>
+      <button id="genBtn">✨ Generate notes</button>
+      <div id="summary" class="hidden" style="margin-top:10px"></div>
+    </div>
+    <h3>Transcript</h3>
+    <div id="transcript"></div>
+  </section>
+
+  <script src="phone.js"></script>
+</body>
+</html>

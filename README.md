@@ -142,6 +142,8 @@ turns it all off. `node tools/bridge-peek.mjs` shows what the scribe sees.
 
 **The vision watcher.** While recording, a second native helper looks for a window whose title matches a meeting app (`meet`, `zoom`, `teams`, `webex` — configurable), captures one frame per second, OCRs it with Apple's on-device Vision framework, and finds the active-speaker border (Meet's blue / Zoom's green tile outline) by color clustering. That produces "Tom Chen's tile was highlighted from 4:10–4:25". After the meeting, voice cluster turns are matched against that timeline — consistent overlap means Speaker 2 *is* Tom Chen, and the chip is named automatically (your manual renames always win; ambiguous overlaps are left alone). Caveats: keep the meeting tab as the **active tab** of its browser window (its title is how the window is found — naturally true when you're in the call), and a 👁 badge in the sidebar shows which window is being watched. If the UI of Meet/Zoom changes their highlight colors, tweak `watcher.colors` in config. Everything is pixels-in, JSON-out on your machine — frames are never saved or uploaded.
 
+**Record from your phone (in-person meetings).** Open the 📱 link at the bottom of the sidebar on your phone — `https://<mac-lan-ip>:3124/phone`, same wifi. The first time, Safari warns about the certificate (it's self-signed, made on your Mac); tap *Show Details → visit this website*. Tap **Record**, put the phone on the table, keep the screen on. The phone only streams audio; the Mac transcribes, identifies speakers and writes the notes as usual. Everyone in the room is one audio channel, so you show up as a Speaker too — name the chips after. Calls running *on* the phone can't be recorded (iOS blocks it). Locking the screen pauses the mic; the gap is kept as silence.
+
 ## Configuration
 
 Edit `data/config.json` (created on first run):
@@ -157,6 +159,7 @@ Edit `data/config.json` (created on first run):
     "url": "http://localhost:11434",   // any Ollama-compatible endpoint
     "model": "qwen3.6:35b-a3b-q4_K_M"
   },
+  "https": { "enabled": true, "port": 3124 },  // self-signed https for the phone recorder
   "keepAudio": true,      // save audio.wav per meeting (~230 MB/hour, stereo)
   "chunkSeconds": 12,     // live-transcription chunk size
   "diarization": {

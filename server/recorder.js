@@ -118,8 +118,14 @@ class Chunker {
 }
 
 class Recorder extends EventEmitter {
-  constructor(meeting, config, store) {
+  // opts.source: "mac" (native helper: mic + system audio) or "phone" (a phone
+  // browser streams mono mic audio over HTTP — see pushPhone).
+  constructor(meeting, config, store, opts = {}) {
     super();
+    this.source = opts.source || "mac";
+    this.phoneBytes = 0;
+    this.phoneLastAt = 0;
+    this.phoneWarned = false;
     this.meeting = meeting;
     this.config = config;
     this.store = store;
@@ -151,8 +157,44 @@ class Recorder extends EventEmitter {
       this.wavStream.write(wavHeader(0, RATE, 2)); // sizes patched in finalizeWav()
     }
 
+    if (this.source === "phone") return this.armPhoneWatch();
     this.spawnHelper();
     this.armWatchdog();
+  }
+
+  // Phone audio is mono and holds everyone in the room, so it goes in the
+  // "them" (right) channel: the whole room gets diarized into Speaker 1/2/3,
+  // and the empty mic channel is skipped as silence.
+  pushPhone(mono) {
+    if (this.stopped) return;
+    if (mono.length % 2) mono = mono.subarray(0, mono.length - 1);
+    // a locked screen or wifi drop pauses the stream — pad the gap with
+    // silence so transcript times stay on the wall clock
+    const wallBytes = Math.floor(((Date.now() - this.startTime) / 1000) * BYTES_PER_SEC);
+    const gap = wallBytes - this.phoneBytes - mono.length;
+    if (gap > 3 * BYTES_PER_SEC) {
+      const pad = Math.floor((gap - BYTES_PER_SEC / 2) / 2) * 2;
+      this.phoneBytes += pad;
+      this.onPCM(Buffer.alloc(pad * 2));
+    }
+    this.phoneBytes += mono.length;
+    this.phoneLastAt = Date.now();
+    this.phoneWarned = false;
+    const stereo = Buffer.alloc(mono.length * 2);
+    for (let i = 0; i < mono.length / 2; i++) stereo.writeInt16LE(mono.readInt16LE(i * 2), i * 4 + 2);
+    this.onPCM(stereo);
+  }
+
+  // No helper to respawn: just warn when the phone goes quiet.
+  armPhoneWatch() {
+    this.watchdog = setInterval(() => {
+      if (this.stopped || this.phoneWarned) return;
+      const since = Date.now() - (this.phoneLastAt || this.startTime);
+      if (since > 10000) {
+        this.phoneWarned = true;
+        this.emit("helperLog", { event: "warn", detail: "no audio from the phone for 10s — keep the phone page open and the screen on" });
+      }
+    }, 2000);
   }
 
   spawnHelper() {
@@ -321,6 +363,7 @@ class Recorder extends EventEmitter {
   async stop() {
     this.stopped = true;
     clearTimeout(this.watchdog);
+    clearInterval(this.watchdog);
     clearTimeout(this.retryTimer);
     if (this.helper) {
       this.helper.kill("SIGTERM");

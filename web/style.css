@@ -312,6 +312,11 @@ button.record:hover { filter: brightness(1.1); }
 #toast.info { background: var(--bg3); color: var(--text); border: 1px solid var(--line); }
 
 /* connect-Claude panel */
+.footer-link {
+  margin-top: auto; margin-bottom: 8px;
+  font-size: 12px; color: var(--dim); word-break: break-all;
+}
+.footer-link + .footer-btn { margin-top: 0; }
 .footer-btn {
   margin-top: auto;
   background: var(--bg3); color: var(--text);

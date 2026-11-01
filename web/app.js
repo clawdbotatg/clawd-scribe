@@ -813,6 +813,11 @@ function handleWS(msg) {
   await refreshMeetings();
   const status = await api("GET", "status");
   state.lanUrl = status.lanUrl || null;
+  if (status.phoneUrl) {
+    $("phoneLink").href = status.phoneUrl;
+    $("phoneLink").textContent = "📱 Record from phone: " + status.phoneUrl.replace(/^https:\/\//, "");
+    $("phoneLink").classList.remove("hidden");
+  }
   state.recording = status.recording;
   state.captureDead = status.captureDead || null;
   renderPermBtn();

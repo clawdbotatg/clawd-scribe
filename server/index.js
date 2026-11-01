@@ -1,5 +1,6 @@
 // clawd-scribe daemon — HTTP API + WebSocket + static web UI, all on localhost.
 const http = require("http");
+const https = require("https");
 const os = require("os");
 const fs = require("fs");
 const path = require("path");
@@ -16,6 +17,7 @@ const { Watcher } = require("./watcher");
 const calendar = require("./calendar");
 const titles = require("./titles");
 const preflight = require("./preflight");
+const tls = require("./tls");
 
 const config = configMod.load();
 const WEB_DIR = path.join(__dirname, "..", "web");
@@ -28,33 +30,42 @@ let captureDead = null; // { since, reason } while capture is known broken
 let healTimer = null;
 
 // --- WebSocket broadcast ---
-let wss;
+const wssList = []; // one per listener (http + https)
 function broadcast(obj) {
   const msg = JSON.stringify(obj);
-  for (const client of wss.clients) {
-    if (client.readyState === 1) client.send(msg);
+  for (const wss of wssList) {
+    for (const client of wss.clients) {
+      if (client.readyState === 1) client.send(msg);
+    }
   }
 }
 
 // --- recording control ---
 // resumed: { titleSource, calendar, calendarOthers } carried across a
 // watchdog restart, so a resumed recording keeps where its title came from.
-function startRecording(title, resumed = null) {
+// source: "mac" (this machine's mic + system audio) or "phone" (a phone
+// browser streams room audio to /api/phone/audio)
+function startRecording(title, resumed = null, source = "mac") {
   if (recorder) throw new Error("already recording");
   const meeting = store.createMeeting(title, resumed && resumed.titleSource);
   if (resumed && resumed.calendar) {
     meeting.calendar = resumed.calendar;
     meeting.calendarOthers = resumed.calendarOthers || [];
+  }
+  if (source === "phone") meeting.source = "phone";
+  if ((resumed && resumed.calendar) || source === "phone") {
     store.saveMeta(meeting);
   }
   activeMeeting = meeting;
-  recorder = new Recorder(meeting, config, store);
+  recorder = new Recorder(meeting, config, store, { source });
 
   recorder.on("segment", (segment) =>
     broadcast({ type: "segment", meetingId: meeting.id, segment })
   );
   recorder.on("level", (rms) => {
-    markCaptureAlive(); // real PCM flowing is the ground-truth heal signal
+    // real Mac PCM flowing is the ground-truth heal signal (phone audio says
+    // nothing about this Mac's capture grant)
+    if (source !== "phone") markCaptureAlive();
     broadcast({ type: "level", rms });
   });
   recorder.on("error", (e) => {
@@ -62,7 +73,7 @@ function startRecording(title, resumed = null) {
     broadcast({ type: "recError", message: e.message });
   });
   recorder.on("helperLog", (msg) => {
-    console.error("[audiocap]", msg.event, msg.detail || "");
+    console.error(source === "phone" ? "[phone]" : "[audiocap]", msg.event, msg.detail || "");
     if (msg.event === "warn") broadcast({ type: "recError", message: `capture warning: ${msg.detail}` });
     if (msg.event === "retry") broadcast({ type: "recError", message: `audio capture hiccup — retrying automatically (${msg.detail})` });
   });
@@ -72,7 +83,7 @@ function startRecording(title, resumed = null) {
 
   recorder.start();
 
-  if (config.watcher.enabled && fs.existsSync(Watcher.binPath())) {
+  if (source !== "phone" && config.watcher.enabled && fs.existsSync(Watcher.binPath())) {
     watcher = new Watcher(meeting, config, store, recorder.startTime);
     watcher.on("status", (s) => {
       console.error("[meetwatch]", s.watching ? `watching: ${s.title}` : "no meeting window");
@@ -272,6 +283,7 @@ async function handleCaptureDead(meeting) {
   // free the port so the launcher starts a fresh daemon instead of just
   // opening the UI, then relaunch through launchd for clean TCC attribution
   server.close();
+  if (httpsServer) httpsServer.close();
   spawn("open", ["-a", "Clawd Scribe"], { detached: true, stdio: "ignore" }).unref();
   setTimeout(() => process.exit(0), 500);
 }
@@ -361,6 +373,20 @@ function json(res, code, obj) {
   res.end(body);
 }
 
+function readRaw(req, limit = 2e6) {
+  return new Promise((resolve, reject) => {
+    const parts = [];
+    let n = 0;
+    req.on("data", (d) => {
+      n += d.length;
+      if (n > limit) return reject(new Error("body too large"));
+      parts.push(d);
+    });
+    req.on("end", () => resolve(Buffer.concat(parts)));
+    req.on("error", reject);
+  });
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let data = "";
@@ -398,7 +424,7 @@ function serveStatic(res, filePath) {
 }
 
 // --- server ---
-const server = http.createServer(async (req, res) => {
+async function handle(req, res) {
   const url = new URL(req.url, "http://localhost");
   const parts = url.pathname.split("/").filter(Boolean);
 
@@ -442,6 +468,8 @@ const server = http.createServer(async (req, res) => {
           // uses it so a pasted MCP URL works off-box (location.origin may say
           // localhost). Null when bound loopback-only.
           lanUrl: lan ? `http://${lan}:${config.port}` : null,
+          // the phone recorder page (https — iPhone needs it for the mic)
+          phoneUrl: lan && httpsServer && httpsServer.listening ? `https://${lan}:${config.https.port}/phone` : null,
           config: { llm: config.llm, whisperModel: config.whisperModel },
         });
       }
@@ -494,11 +522,22 @@ const server = http.createServer(async (req, res) => {
       // POST /api/record/start  { title }
       if (req.method === "POST" && parts[1] === "record" && parts[2] === "start") {
         const body = await readBody(req);
-        return json(res, 200, startRecording(body.title));
+        return json(res, 200, startRecording(body.title, null, body.source === "phone" ? "phone" : "mac"));
       }
       // POST /api/record/stop
       if (req.method === "POST" && parts[1] === "record" && parts[2] === "stop") {
         return json(res, 200, (await stopRecording()) || {});
+      }
+      // POST /api/phone/audio?meeting=<id> — raw 16 kHz mono s16le from the
+      // phone page. 409 tells the phone its recording is over.
+      if (req.method === "POST" && parts[1] === "phone" && parts[2] === "audio") {
+        const pcm = await readRaw(req);
+        const id = url.searchParams.get("meeting");
+        if (!recorder || recorder.source !== "phone" || !activeMeeting || activeMeeting.id !== id) {
+          return json(res, 409, { error: "not recording from this phone" });
+        }
+        recorder.pushPhone(pcm);
+        return json(res, 200, { ok: true });
       }
       // GET /api/meetings
       if (req.method === "GET" && parts[1] === "meetings" && !parts[2]) {
@@ -609,7 +648,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // static UI
-    const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+    const file = url.pathname === "/" ? "index.html" : url.pathname === "/phone" ? "phone.html" : url.pathname.slice(1);
     const resolved = path.normalize(path.join(WEB_DIR, file));
     if (!resolved.startsWith(WEB_DIR)) {
       res.writeHead(403);
@@ -619,20 +658,40 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     return json(res, 400, { error: e.message });
   }
-});
+}
 
-wss = new WebSocketServer({ server, path: "/ws" });
-wss.on("connection", (sock) => {
-  sock.send(
-    JSON.stringify({
-      type: "status",
-      recording: !!recorder,
-      meeting: activeMeeting,
-      watcher: watcherStatus,
-      captureDead,
-    })
-  );
-});
+const server = http.createServer(handle);
+// HTTPS twin on the LAN for the phone recorder (self-signed, see tls.js)
+let httpsServer = null;
+if (config.https.enabled && config.host !== "127.0.0.1") {
+  try {
+    httpsServer = https.createServer(tls.ensureCert(lanAddresses()), handle);
+  } catch (e) {
+    console.error("[https] disabled — could not make a cert:", e.message);
+  }
+}
+
+function attachWs(srv) {
+  const wss = new WebSocketServer({ server: srv, path: "/ws" });
+  wss.on("connection", (sock) => {
+    sock.send(
+      JSON.stringify({
+        type: "status",
+        recording: !!recorder,
+        meeting: activeMeeting,
+        watcher: watcherStatus,
+        captureDead,
+      })
+    );
+  });
+  wssList.push(wss);
+}
+attachWs(server);
+if (httpsServer) {
+  attachWs(httpsServer);
+  // a busy https port only disables the phone page, never the daemon
+  wssList[1].on("error", (e) => console.error("[https] phone recorder off:", e.message));
+}
 
 process.on("SIGINT", async () => {
   if (recorder) await stopRecording();
@@ -685,3 +744,11 @@ server.listen(config.port, config.host, () => {
   // reads the calendar on a timer any more. Boot test + in-recording
   // watchdog + the minute-by-minute heal loop remain.)
 });
+if (httpsServer) {
+  httpsServer.on("error", (e) => console.error("[https]", e.message));
+  httpsServer.listen(config.https.port, config.host, () => {
+    for (const addr of lanAddresses()) {
+      console.log(`  phone recorder: https://${addr}:${config.https.port}/phone`);
+    }
+  });
+}

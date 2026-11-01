@@ -42,6 +42,10 @@ const DEFAULTS = {
     // 24 GB and swap-thrashed the whole machine (2026-08-05).
     model: "qwen3:4b",
   },
+  // HTTPS twin of the server (self-signed) so a phone can record: iPhone
+  // Safari only gives the mic to https pages. LAN only — off when host is
+  // 127.0.0.1.
+  https: { enabled: true, port: 3124 },
   keepAudio: true,
   chunkSeconds: 12,
   diarization: {
@@ -138,6 +142,7 @@ function load() {
     },
     alerts: { ...DEFAULTS.alerts, ...(cfg.alerts || {}) },
     watcher: { ...DEFAULTS.watcher, ...(cfg.watcher || {}) },
+    https: { ...DEFAULTS.https, ...(cfg.https || {}) },
   };
   if (!merged.whisperModel) merged.whisperModel = findWhisperModel();
   if (!merged.whisperBin) merged.whisperBin = resolveWhisperBin();
