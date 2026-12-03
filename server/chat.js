@@ -1,4 +1,4 @@
-// Meeting chat: read the Google Meet chat out of the user's REAL Chrome tab
+// Meeting chat: read the call's chat (Google Meet or Jitsi) out of the user's REAL Chrome tab
 // through the clawd-browser bridge (same bridge the calendar uses) while a
 // recording runs, and keep it as chat.json in the meeting folder.
 //
@@ -7,8 +7,11 @@
 // also means Meet must have rendered the messages itself — it does once the
 // chat panel has been opened in the call.
 //
+// Jitsi (meet.jit.si or self-hosted) is read the same way from its chat
+// panel; see parseJitsi.
+//
 // Meet deletes the chat when the call ends ("Continuous chat is turned off"),
-// so this polls during the recording and only ever ADDS: a message seen once
+// and a Jitsi room's chat goes with the tab, so this polls during the recording and only ever ADDS: a message seen once
 // stays in chat.json even if the page later drops it.
 const { EventEmitter } = require("events");
 const { makeClient } = require("./calendar-bridge");
@@ -61,6 +64,98 @@ function parseItems(items) {
   return out;
 }
 
+// --- Jitsi ---
+// A Jitsi call is any host (people self-host it), so the tab is known by its
+// title ("Room | Jitsi Meet"), a jitsi-looking host, or config chat.jitsiHosts.
+const JITSI_HOST = /(^|\.)meet\.jit\.si$|jitsi/i;
+const JITSI_TITLE = /\|\s*Jitsi Meet\s*$/i;
+// One select, document order, per message group: the group, then for each
+// message its wrapper (the id), the sender's display name (first message of
+// a group only), the text, its screen-reader prefix ("Ann says:") and the
+// clock time. These are Jitsi's own stable class names / ids, not the
+// generated css-* ones.
+const C = "#chatconversation";
+const JITSI_SELECTOR = [
+  `${C} .chat-message-group`,
+  `${C} .chat-message-group > [id]`,
+  `${C} .display-name`,
+  `${C} .usermessage`,
+  `${C} .usermessage .sr-only`,
+  `${C} .timestamp`,
+].join(", ");
+
+// "13:47" / "1:47 PM" → ISO time on `now`'s date (Jitsi shows no date)
+function clockToIso(clock, now = new Date()) {
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?$/i.exec(String(clock || "").trim());
+  if (!m) return null;
+  let h = Number(m[1]);
+  if (m[3]) h = (h % 12) + (/p/i.test(m[3]) ? 12 : 0);
+  const d = new Date(now);
+  d.setHours(h, Number(m[2]), 0, 0);
+  return d.toISOString();
+}
+
+function parseJitsi(items, now = new Date()) {
+  const out = [];
+  const seen = new Set();
+  let sender = "";
+  let cur = null;
+  for (const it of items || []) {
+    const a = it.attrs || {};
+    const cls = ` ${a.class || ""} `;
+    const text = String(it.text || "").replace(/\u202f/g, " ");
+    if (cls.includes(" chat-message-group ")) {
+      sender = ""; // a new group is a new sender
+      cur = null;
+    } else if (cls.includes(" display-name ")) {
+      sender = text.trim();
+      if (cur && sender) cur.sender = sender;
+    } else if (cls.includes(" sr-only ")) {
+      if (!cur) continue;
+      const prefix = text.trim();
+      if (prefix && cur.text.startsWith(prefix)) cur.text = cur.text.slice(prefix.length).trim();
+      if (!cur.sender) {
+        const who = prefix.replace(/:$/, "").replace(/\s+says$/i, "").trim();
+        cur.sender = /^me$/i.test(who) ? "Me" : who;
+      }
+    } else if (cls.includes(" usermessage ")) {
+      if (cur) cur.text = text.trim();
+    } else if (cls.includes(" timestamp ")) {
+      if (cur && !cur.time) {
+        cur.time = text.trim();
+        cur.at = clockToIso(cur.time, now);
+        // the time sits inside the message element: take it off the text
+        if (cur.time && cur.text.endsWith(cur.time)) cur.text = cur.text.slice(0, -cur.time.length).trim();
+      }
+    } else if (a.id && !seen.has(a.id)) {
+      seen.add(a.id);
+      cur = { id: a.id, sender, time: "", at: null, text: "" };
+      out.push(cur);
+    }
+  }
+  return out.filter((m) => m.text);
+}
+
+const SOURCES = {
+  meet: { selector: SELECTOR, attrs: ["data-message-id"], parse: parseItems },
+  jitsi: { selector: JITSI_SELECTOR, attrs: ["id", "class"], parse: parseJitsi },
+};
+
+// which kind of call a tab is: "meet" | "jitsi" | null
+function sourceOf(tab, jitsiHosts = []) {
+  const url = String(tab.url || "");
+  if (MEET_CALL.test(url)) return "meet";
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (!/^https?:$/.test(u.protocol) || u.pathname.length < 2) return null; // a room, not the landing page
+  if (JITSI_TITLE.test(String(tab.title || "")) || JITSI_HOST.test(u.hostname) || jitsiHosts.includes(u.hostname)) return "jitsi";
+  return null;
+}
+
 // Add what's new; never drop. A message whose text changed (an edit) or that
 // was first seen without its sender is updated in place. → true if changed.
 function mergeChat(existing, incoming) {
@@ -79,7 +174,8 @@ function mergeChat(existing, incoming) {
       changed = true;
     }
   }
-  if (changed) existing.sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
+  // send order when every message carries its send time; page order otherwise
+  if (changed && existing.every((m) => m.at)) existing.sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
   return changed;
 }
 
@@ -87,10 +183,10 @@ function tabList(result) {
   return Array.isArray(result) ? result : (result && result.tabs) || [];
 }
 
-// The call tab. With several Meet tabs open, the one whose title carries the
+// The call tab. With several call tabs open, the one whose title carries the
 // meeting's title wins, then the focused one.
-function pickTab(tabs, title) {
-  const calls = tabs.filter((t) => MEET_CALL.test(String(t.url || "")));
+function pickTab(tabs, title, jitsiHosts = []) {
+  const calls = tabs.filter((t) => sourceOf(t, jitsiHosts));
   if (calls.length < 2) return calls[0] || null;
   const want = String(title || "").trim().toLowerCase();
   return (
@@ -100,9 +196,10 @@ function pickTab(tabs, title) {
   );
 }
 
-async function readChat(cmd, tabId) {
-  const r = await cmd("select", { tab_id: tabId, selector: SELECTOR, attrs: ["data-message-id"], max: 5000 }, 6000);
-  return parseItems((r && r.items) || []);
+async function readChat(cmd, tabId, source = "meet") {
+  const src = SOURCES[source];
+  const r = await cmd("select", { tab_id: tabId, selector: src.selector, attrs: src.attrs, max: 5000 }, 6000);
+  return src.parse((r && r.items) || []);
 }
 
 class ChatWatcher extends EventEmitter {
@@ -112,6 +209,8 @@ class ChatWatcher extends EventEmitter {
     this.store = store;
     const bridge = (config.calendar && config.calendar.bridge) || {};
     this.cmd = opts.cmd || makeClient(bridge);
+    this.jitsiHosts = (config.chat && config.chat.jitsiHosts) || [];
+    this.source = "meet";
     this.pollMs = Math.max(2, (config.chat && config.chat.pollSec) || 5) * 1000;
     this.messages = store.getChat(meeting.id);
     this.tabId = null;
@@ -151,11 +250,12 @@ class ChatWatcher extends EventEmitter {
       try {
         title = this.store.getMeta(this.meeting.id).title; // the calendar may have titled it since
       } catch {}
-      const tab = pickTab(tabList(await this.cmd("tabs", {}, 3000)), title);
-      if (!tab) return; // no Meet call open — nothing to read, not an error
+      const tab = pickTab(tabList(await this.cmd("tabs", {}, 3000)), title, this.jitsiHosts);
+      if (!tab) return; // no call tab open — nothing to read, not an error
       this.tabId = tab.tab_id;
+      this.source = sourceOf(tab, this.jitsiHosts);
     }
-    const got = await readChat(this.cmd, this.tabId);
+    const got = await readChat(this.cmd, this.tabId, this.source);
     if (this.lastError) {
       this.lastError = null;
       this.emit("log", "reading again");
@@ -164,7 +264,7 @@ class ChatWatcher extends EventEmitter {
     const before = this.messages.length;
     if (!mergeChat(this.messages, got)) return;
     this.store.saveChat(this.meeting.id, this.messages);
-    if (!before) this.emit("log", `found the Meet chat (${this.messages.length} messages)`);
+    if (!before) this.emit("log", `found the ${this.source === "jitsi" ? "Jitsi" : "Meet"} chat (${this.messages.length} messages)`);
     this.emit("chat", this.messages);
   }
 
@@ -183,7 +283,7 @@ function chatText(messages) {
     .join("\n");
 }
 
-module.exports = { ChatWatcher, parseItems, mergeChat, pickTab, sentAt, chatText, SELECTOR, MEET_CALL };
+module.exports = { ChatWatcher, parseItems, parseJitsi, sourceOf, clockToIso, readChat, mergeChat, pickTab, sentAt, chatText, SELECTOR, JITSI_SELECTOR, MEET_CALL };
 
 // CLI: node server/chat.js <meetingId> — capture into an existing meeting
 // from outside the daemon (e.g. a daemon started before this feature existed
