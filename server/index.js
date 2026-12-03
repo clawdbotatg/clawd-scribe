@@ -37,7 +37,7 @@ let recorder = null; // active Recorder or null
 let watcher = null; // active Watcher or null
 let watcherStatus = null; // last watcher status, so reloads can re-show the badge
 let activeMeeting = null;
-let captureDead = null; // { since, reason } while capture is known broken
+let captureDead = null; // { since, reason, kind: "permission"|"display" } while capture is known broken
 let healTimer = null;
 
 // --- WebSocket broadcast ---
@@ -219,7 +219,7 @@ function readResumeMarker() {
 // sure they find out NOW — on-screen dialog + notification + the exact
 // Settings pane opened — and (2) confirm the fix the moment it lands.
 function enterDeadState(reason, opts = {}) {
-  if (!captureDead) captureDead = { since: new Date().toISOString(), reason };
+  if (!captureDead) captureDead = { since: new Date().toISOString(), reason, kind: opts.kind || "permission" };
   const fix = opts.fix || preflight.FIX_STEPS;
   broadcast({ type: "recError", message: `AUDIO CAPTURE IS DEAD — ${reason} Fix: ${fix}` });
   broadcast({ type: "captureDead", ...captureDead });
@@ -286,7 +286,7 @@ async function handleCaptureDead(meeting) {
       // not a permission problem — say so, and don't send anyone to Settings
       enterDeadState(
         `Recording "${title}" got no audio: every screen on the Mac is off and would not wake. macOS only hands out system audio while a display is on.`,
-        { fix: "wake or switch on a screen, then hit Record again.", settings: false }
+        { fix: "wake or switch on a screen, then hit Record again.", settings: false, kind: "display" }
       );
       return;
     }
@@ -531,16 +531,22 @@ async function handle(req, res) {
       // everything short of the toggle and reports the truth.
       if (req.method === "POST" && parts[1] === "capture" && parts[2] === "fix") {
         if (recorder) return json(res, 200, { ok: true, recording: true });
-        spawn("open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"], {
-          detached: true,
-          stdio: "ignore",
-        }).unref();
+        if (captureDead && captureDead.kind === "display") {
+          // screens off, not a permission: poke the display awake, don't open Settings
+          spawn("caffeinate", ["-u", "-t", "5"], { stdio: "ignore" }).on("error", () => {});
+          await new Promise((r) => setTimeout(r, 2500));
+        } else {
+          spawn("open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"], {
+            detached: true,
+            stdio: "ignore",
+          }).unref();
+        }
         const r = await preflight.probeCapture();
         if (r.ok) markCaptureAlive();
         else if (preflight.isNoDisplay(r)) {
-          return json(res, 200, { ok: false, bytes: 0, error: "every screen on the Mac is off — wake one and test again (not a permission problem)" });
+          return json(res, 200, { ok: false, bytes: 0, kind: "display", error: "every screen on the Mac is off — wake one and test again (not a permission problem)" });
         } else if (!captureDead) enterDeadState(`Capture test failed (${r.error || "no bytes"}).`);
-        return json(res, 200, { ok: r.ok, bytes: r.bytes, error: r.error });
+        return json(res, 200, { ok: r.ok, bytes: r.bytes, error: r.error, kind: "permission" });
       }
       // POST /api/record/start  { title }
       if (req.method === "POST" && parts[1] === "record" && parts[2] === "start") {

@@ -221,6 +221,7 @@ class Recorder extends EventEmitter {
   }
 
   spawnHelper() {
+    this.noDisplay = false; // the cause belongs to this attempt only
     this.wakeDisplay();
     const bin = process.env.AUDIOCAP_BIN || path.join(__dirname, "..", "native", "audiocap");
     this.helper = spawn(bin, [], { stdio: ["ignore", "pipe", "pipe"] });

@@ -427,7 +427,7 @@ function renderPermBtn() {
   if (state.captureHealed) {
     btn.classList.remove("hidden", "waiting");
     btn.classList.add("healed");
-    btn.textContent = "✅ Recording permission OK";
+    btn.textContent = "✅ Audio capture OK";
     clearTimeout(renderPermBtn._t);
     renderPermBtn._t = setTimeout(() => {
       state.captureHealed = false;
@@ -439,12 +439,18 @@ function renderPermBtn() {
   btn.classList.toggle("hidden", !state.captureDead);
   if (!state.captureDead) return;
   btn.title = state.captureDead.reason || "";
+  // kind "display" = every screen on the Mac is off (macOS gives no system
+  // audio without one) — never call that a permission problem
+  const display = state.captureDead.kind === "display";
+  btn.classList.toggle("waiting", !!state.permFixing);
   if (state.permFixing) {
-    btn.classList.add("waiting");
-    btn.textContent = "⏳ Settings opened on the Mac — toggle Clawd Scribe OFF, then ON. Retesting…";
+    btn.textContent = display
+      ? "⏳ Waking the Mac's screen and retesting…"
+      : "⏳ Settings opened on the Mac — toggle Clawd Scribe OFF, then ON. Retesting…";
   } else {
-    btn.classList.remove("waiting");
-    btn.textContent = "⚠️ NO RECORDING PERMISSION — CLICK TO FIX";
+    btn.textContent = display
+      ? "⚠️ MAC SCREENS ARE OFF — NO AUDIO. CLICK TO WAKE + RETEST"
+      : "⚠️ NO RECORDING PERMISSION — CLICK TO FIX";
   }
 }
 
@@ -457,6 +463,9 @@ $("permBtn").onclick = async () => {
     if (r.ok) {
       state.captureDead = null;
       state.captureHealed = true;
+    } else if (r.kind === "display") {
+      if (state.captureDead) state.captureDead.kind = "display";
+      toast("Still no audio — every screen on the Mac is off. Switch one on; this is not a permission problem. I retest every minute.");
     } else {
       toast("Still no audio — in the Settings window on the Mac, toggle Clawd Scribe OFF and back ON. I retest every minute.");
     }
@@ -683,7 +692,7 @@ function handleWS(msg) {
         state.captureDead = null;
         state.captureHealed = true;
       } else {
-        state.captureDead = { since: msg.since, reason: msg.reason };
+        state.captureDead = { since: msg.since, reason: msg.reason, kind: msg.kind };
         state.captureHealed = false;
       }
       renderPermBtn();

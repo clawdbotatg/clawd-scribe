@@ -17,6 +17,8 @@ APP="${SCRIBE_APP:-/Applications/Clawd Scribe.app}"
 LOG="$HOME/Library/Logs/clawd-scribe.log"
 mkdir -p "$(dirname "$LOG")"
 
+PROJECT="$(cd "$(dirname "$0")/.." && pwd -P)"
+
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') [supervisor] $*" >> "$LOG"; }
 daemon_pid() { /usr/sbin/lsof -nP -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1; }
 started() { # epoch seconds a pid started at
@@ -24,15 +26,26 @@ started() { # epoch seconds a pid started at
   [ -n "$s" ] && LC_ALL=C date -j -f "%a %b %d %T %Y" "$s" +%s 2>/dev/null
 }
 
+# Only ever signal OUR daemon: node running server/index.js from this checkout.
+# Anything else on the port is left alone.
+is_ours() {
+  ps -o command= -p "$1" 2>/dev/null | grep -q "server/index.js" || return 1
+  local cwd; cwd="$(/usr/sbin/lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+  [ -n "$cwd" ] && [ "$(cd "$cwd" 2>/dev/null && pwd -P)" = "$PROJECT" ]
+}
+
 # 1. a daemon left over from an earlier login session → replace it
 d="$(daemon_pid)"
+[ -n "$d" ] && ! is_ours "$d" && d=""
 lw="$(pgrep -x loginwindow | head -1)"
 if [ -n "$d" ] && [ -n "$lw" ]; then
   ds="$(started "$d")"; ls_="$(started "$lw")"
   if [ -n "$ds" ] && [ -n "$ls_" ] && [ "$ds" -lt "$ls_" ]; then
     log "daemon pid $d predates this login session — replacing it"
-    kill "$d" 2>/dev/null
-    sleep 2
+    # SIGINT is the daemon's clean exit: it stops and finalizes a recording
+    # first. Force it only if it is still there after 20s.
+    kill -INT "$d" 2>/dev/null
+    for _ in $(seq 1 20); do kill -0 "$d" 2>/dev/null || break; sleep 1; done
     kill -9 "$d" 2>/dev/null
   fi
 fi
