@@ -406,17 +406,21 @@ class Recorder extends EventEmitter {
     await new Promise((r) => setTimeout(r, 400));
     this.mic.flush();
     this.sys.flush();
-    await this.queue;
+    // Audio first: the transcription queue can run for a long time, and a
+    // daemon killed while waiting on it must not leave a WAV with an empty header.
     await this.finalizeWav();
+    await this.queue;
     return Math.round((Date.now() - this.startTime) / 1000);
   }
 
   finalizeWav() {
     return new Promise((resolve) => {
       if (!this.wavStream) return resolve();
-      const wavPath = this.wavStream.path;
+      const ws = this.wavStream;
+      const wavPath = ws.path;
       const bytes = this.wavBytes;
-      this.wavStream.end(() => {
+      this.wavStream = null; // a late PCM packet must not write to a closed file
+      ws.end(() => {
         try {
           const fd = fs.openSync(wavPath, "r+");
           const riff = Buffer.alloc(4);

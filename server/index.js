@@ -544,8 +544,24 @@ async function handle(req, res) {
         const r = await preflight.probeCapture();
         if (r.ok) markCaptureAlive();
         else if (preflight.isNoDisplay(r)) {
+          // the retest found the real cause — the stored kind follows it, so
+          // the next click wakes the screen instead of opening Settings
+          if (captureDead && captureDead.kind !== "display") {
+            captureDead.kind = "display";
+            broadcast({ type: "captureDead", ...captureDead });
+          }
           return json(res, 200, { ok: false, bytes: 0, kind: "display", error: "every screen on the Mac is off — wake one and test again (not a permission problem)" });
         } else if (!captureDead) enterDeadState(`Capture test failed (${r.error || "no bytes"}).`);
+        else if (captureDead.kind === "display") {
+          // screen is on now and it still fails: it is a permission after all,
+          // and this click skipped the Settings pane — open it now
+          captureDead.kind = "permission";
+          broadcast({ type: "captureDead", ...captureDead });
+          spawn("open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"], {
+            detached: true,
+            stdio: "ignore",
+          }).unref();
+        }
         return json(res, 200, { ok: r.ok, bytes: r.bytes, error: r.error, kind: "permission" });
       }
       // POST /api/record/start  { title }

@@ -43,9 +43,10 @@ if [ -n "$d" ] && [ -n "$lw" ]; then
   if [ -n "$ds" ] && [ -n "$ls_" ] && [ "$ds" -lt "$ls_" ]; then
     log "daemon pid $d predates this login session — replacing it"
     # SIGINT is the daemon's clean exit: it stops and finalizes a recording
-    # first. Force it only if it is still there after 20s.
+    # first (audio is saved before it waits on transcription). Force it only
+    # if it is still there after 3 minutes.
     kill -INT "$d" 2>/dev/null
-    for _ in $(seq 1 20); do kill -0 "$d" 2>/dev/null || break; sleep 1; done
+    for _ in $(seq 1 180); do kill -0 "$d" 2>/dev/null || break; sleep 1; done
     kill -9 "$d" 2>/dev/null
   fi
 fi
