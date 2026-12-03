@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 
 let state = {
   meetings: [],
-  current: null, // full meeting object {meta, transcript, notes, summary}
+  current: null, // full meeting object {meta, transcript, notes, summary, chat}
   recording: false,
   recordingMeetingId: null,
   recStart: null,
@@ -271,6 +271,57 @@ function renderSpeakers() {
   }
 }
 
+// The call's chat (read from the Meet tab by the daemon). Read-only. Rows are
+// added, never rebuilt, so a new message can't reset the scroll position or a
+// text selection; only a reader already at the bottom is followed down.
+function renderChat() {
+  const el = $("chat");
+  const list = (state.current && state.current.chat) || [];
+  const mid = state.current ? state.current.meta.id : "";
+  if (el.dataset.mid !== mid) {
+    el.dataset.mid = mid;
+    el.textContent = "";
+  }
+  $("chatWrap").classList.toggle("hidden", !list.length);
+  $("chatCount").textContent = list.length ? String(list.length) : "";
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+  const rows = new Map([...el.children].map((n) => [n.dataset.id, n]));
+  let added = false;
+  for (const m of list) {
+    let row = rows.get(m.id);
+    if (!row) {
+      row = document.createElement("div");
+      row.className = "chat-msg";
+      row.dataset.id = m.id;
+      el.appendChild(row);
+      added = true;
+    }
+    if (row.dataset.text === m.text && row.dataset.who === m.sender) continue;
+    row.dataset.text = m.text;
+    row.dataset.who = m.sender;
+    row.textContent = "";
+    const ts = document.createElement("span");
+    ts.className = "ts";
+    ts.textContent = m.at ? new Date(m.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : m.time || "";
+    const who = document.createElement("span");
+    who.className = "who";
+    who.textContent = m.sender || "Someone";
+    row.append(ts, who);
+    // text with links made clickable
+    for (const part of m.text.split(/(https?:\/\/[^\s]+)/)) {
+      if (/^https?:\/\//.test(part)) {
+        const a = document.createElement("a");
+        a.href = part;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.textContent = part;
+        row.append(a);
+      } else if (part) row.append(part);
+    }
+  }
+  if (added && atBottom) el.scrollTop = el.scrollHeight;
+}
+
 function renderSummary() {
   $("summary").innerHTML = state.current.summary
     ? renderMd(state.current.summary)
@@ -407,6 +458,7 @@ async function openMeeting(id) {
   renderCalInfo();
   renderCalAlso();
   renderSummary();
+  renderChat();
   renderShots();
   renderMeetingList();
 }
@@ -518,6 +570,10 @@ $("copyBtn").onclick = async () => {
   for (const s of m.transcript) {
     const key = speakerKey(s);
     lines.push(`[${fmtTime(s.t)}] ${key ? speakerName(key) : "?"}: ${s.text.trim()}`);
+  }
+  if (m.chat && m.chat.length) {
+    lines.push("", "## Chat");
+    for (const c of m.chat) lines.push(`[${c.time || "?"}] ${c.sender || "Someone"}: ${c.text}`);
   }
   if (m.notes && m.notes.trim()) lines.push("", "## My notes", m.notes.trim());
   if (m.summary && m.summary.trim()) lines.push("", "## Generated notes", m.summary.trim());
@@ -781,6 +837,12 @@ function handleWS(msg) {
       break;
     case "calendarResult":
       toast(msg.error ? `Couldn't read your calendar: ${msg.error}` : "No calendar event right now — title it by hand", !msg.error);
+      break;
+    case "chat":
+      if (state.current && state.current.meta.id === msg.meetingId) {
+        state.current.chat = msg.messages;
+        renderChat();
+      }
       break;
     case "notesStart":
       state.generatingFor = msg.meetingId;

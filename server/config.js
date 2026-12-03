@@ -93,6 +93,10 @@ const DEFAULTS = {
     preflight: true, // capture self-test at boot (no longer tied to the calendar)
     command: null, // optional shell hook on alarm; gets $SCRIBE_ALERT_REASON
   },
+  chat: {
+    enabled: true, // save the Google Meet chat with the meeting (server/chat.js)
+    pollSec: 5, // how often the call tab is read while recording
+  },
   watcher: {
     enabled: true, // watch the meeting window for names + active speaker
     patterns: ["meet", "zoom", "teams", "webex"],
@@ -142,6 +146,7 @@ function load() {
     },
     alerts: { ...DEFAULTS.alerts, ...(cfg.alerts || {}) },
     watcher: { ...DEFAULTS.watcher, ...(cfg.watcher || {}) },
+    chat: { ...DEFAULTS.chat, ...(cfg.chat || {}) },
     https: { ...DEFAULTS.https, ...(cfg.https || {}) },
   };
   if (!merged.whisperModel) merged.whisperModel = findWhisperModel();

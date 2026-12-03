@@ -174,6 +174,11 @@ const HANDLERS = {
     }
     out.push("");
     out.push("## My notes (typed during the call)", m.notes.trim() || "(none)", "");
+    if ((m.chat || []).length) {
+      out.push("## Meeting chat (typed by participants during the call)");
+      for (const c of m.chat) out.push(`[${c.time || "?"}] ${c.sender || "Someone"}: ${c.text}`);
+      out.push("");
+    }
     out.push("## Generated summary", m.summary.trim() || "(none — summary was never generated)", "");
     out.push(`For exact wording, call get_transcript with id "${m.meta.id}".`);
     return out.join("\n");

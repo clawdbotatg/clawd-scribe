@@ -1,6 +1,8 @@
 // Note generation via a local LLM (Ollama's /api/chat, streaming NDJSON).
 // The endpoint and model come from data/config.json.
 
+const { chatText } = require("./chat");
+
 const SYSTEM_PROMPT = `You are a meeting-notes assistant. You receive a raw, possibly
 imperfect machine transcript of a meeting, and optionally the user's own rough notes
 typed during the meeting. Produce clean, useful meeting notes in Markdown.
@@ -18,7 +20,10 @@ Rules:
   correct name spellings and context about who is who, but the transcript is what
   actually happened: don't assume every invitee attended or that agenda items
   from the description were discussed.
-- Do not invent content that is not supported by the transcript or notes.
+- The meeting's text chat may be included — what people typed during the call
+  (links, questions, side comments), with the sender's real name. Treat it as part
+  of what happened: fold relevant points and links into the notes.
+- Do not invent content that is not supported by the transcript, chat or notes.
 - The transcript may contain recognition errors; silently correct obvious ones.
 - Output only the Markdown notes, no preamble.`;
 
@@ -53,7 +58,7 @@ function calendarBlock(cal) {
   return lines.join("\n") + "\n\n";
 }
 
-async function generateNotes({ transcript, userNotes, title, speakers = {}, calendar = null }, config, onToken) {
+async function generateNotes({ transcript, userNotes, title, speakers = {}, calendar = null, chat = [] }, config, onToken) {
   const transcriptText = transcript
     .map((s) => {
       const label = speakerLabel(s, speakers);
@@ -65,6 +70,9 @@ async function generateNotes({ transcript, userNotes, title, speakers = {}, cale
   user += calendarBlock(calendar);
   if (userNotes && userNotes.trim()) {
     user += `My rough notes:\n${userNotes.trim()}\n\n`;
+  }
+  if (chat && chat.length) {
+    user += `Meeting chat (typed during the call):\n${chatText(chat)}\n\n`;
   }
   user += `Transcript:\n${transcriptText}`;
 
