@@ -14,6 +14,7 @@ const { Recorder } = require("./recorder");
 const { generateNotes } = require("./summarize");
 const { diarizeMeeting, modelsAvailable } = require("./diarize");
 const { Watcher } = require("./watcher");
+const { ChatWatcher } = require("./chat");
 const calendar = require("./calendar");
 const titles = require("./titles");
 const preflight = require("./preflight");
@@ -36,6 +37,7 @@ const WEB_DIR = path.join(__dirname, "..", "web");
 let recorder = null; // active Recorder or null
 let watcher = null; // active Watcher or null
 let watcherStatus = null; // last watcher status, so reloads can re-show the badge
+let chatWatcher = null; // active ChatWatcher (the call's Meet chat) or null
 let activeMeeting = null;
 let captureDead = null; // { since, reason, kind: "permission"|"display" } while capture is known broken
 let healTimer = null;
@@ -103,6 +105,15 @@ function startRecording(title, resumed = null, source = "mac") {
     });
     watcher.on("frame", (frame) => broadcast({ type: "watcherFrame", frame }));
     watcher.start();
+  }
+
+  // The call's chat, read out of the Meet tab (read-only) for as long as we
+  // record — Meet throws it away when the call ends.
+  if (source !== "phone" && config.chat.enabled) {
+    chatWatcher = new ChatWatcher(meeting, config, store);
+    chatWatcher.on("log", (m) => console.error("[chat]", m));
+    chatWatcher.on("chat", (messages) => broadcast({ type: "chat", meetingId: meeting.id, messages }));
+    chatWatcher.start();
   }
 
   broadcast({ type: "status", recording: true, meeting });
@@ -176,6 +187,11 @@ async function stopRecording() {
     watcher = null;
     watcherStatus = null;
     broadcast({ type: "watcher", watching: false });
+  }
+  if (chatWatcher) {
+    const cw = chatWatcher;
+    chatWatcher = null;
+    await cw.stop().catch(() => {}); // one last read while the call tab is still there
   }
   const duration = await rec.stop();
   const meta = store.getMeta(meeting.id);
@@ -255,6 +271,7 @@ function discardIfEmpty(meetingId) {
     const m = store.getMeeting(meetingId);
     if ((m.transcript || []).length) return false;
     if ((m.notes || "").trim()) return false;
+    if ((m.chat || []).length) return false;
     const wav = path.join(store.meetingDir(meetingId), "audio.wav");
     if (fs.existsSync(wav) && fs.statSync(wav).size > 20000) return false; // >~0.3s of audio
     store.deleteMeeting(meetingId);
@@ -362,7 +379,7 @@ const generating = new Set();
 async function runGenerate(id) {
   if (generating.has(id)) throw new Error("already generating notes for this meeting");
   const m = store.getMeeting(id);
-  if (!m.transcript.length && !m.notes.trim()) throw new Error("nothing to summarize yet");
+  if (!m.transcript.length && !m.notes.trim() && !m.chat.length) throw new Error("nothing to summarize yet");
   generating.add(id);
   broadcast({ type: "notesStart", meetingId: id });
   try {
@@ -370,6 +387,7 @@ async function runGenerate(id) {
       {
         transcript: m.transcript,
         userNotes: m.notes,
+        chat: m.chat,
         title: m.meta.title,
         speakers: m.meta.speakers || {},
         calendar: m.meta.calendar || null,

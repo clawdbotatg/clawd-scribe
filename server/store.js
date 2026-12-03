@@ -3,6 +3,7 @@
 //   transcript.json array of { t, text } segments (t = seconds from start)
 //   notes.md        user's raw notes typed during/after the meeting
 //   summary.md      LLM-generated notes
+//   chat.json       the call's chat, read from the Meet tab (server/chat.js)
 //   audio.wav       full meeting audio (16k mono s16le), if keepAudio is on
 const fs = require("fs");
 const path = require("path");
@@ -136,6 +137,21 @@ function getVision(id) {
   }
 }
 
+// [{ id, sender, time, at, text }] — read-only to the user
+function getChat(id) {
+  const p = path.join(meetingDir(id), "chat.json");
+  if (!fs.existsSync(p)) return [];
+  try {
+    return JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+function saveChat(id, messages) {
+  atomicWrite(path.join(meetingDir(id), "chat.json"), JSON.stringify(messages, null, 1));
+}
+
 function getMeeting(id) {
   return {
     meta: getMeta(id),
@@ -143,6 +159,7 @@ function getMeeting(id) {
     notes: readText(id, "notes.md"),
     summary: readText(id, "summary.md"),
     vision: getVision(id),
+    chat: getChat(id),
   };
 }
 
@@ -164,12 +181,16 @@ function searchMeetings(query) {
       .join(" ");
     const notes = readText(meta.id, "notes.md");
     const summary = readText(meta.id, "summary.md");
+    const chat = getChat(meta.id)
+      .map((c) => `${c.sender || ""}: ${c.text}`)
+      .join(" · ");
     // ordered so the most meaningful match wins the snippet
     const fields = [
       ["title", meta.title || ""],
       ["speakers", speakerNames],
       ["notes", notes],
       ["summary", summary],
+      ["chat", chat],
       ["transcript", transcript],
     ];
     let hit = null;
@@ -225,6 +246,8 @@ module.exports = {
   readText,
   writeText,
   getVision,
+  getChat,
+  saveChat,
   getMeeting,
   deleteMeeting,
   searchMeetings,

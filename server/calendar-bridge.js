@@ -239,4 +239,4 @@ async function fetchEvents(opts = {}) {
   }
 }
 
-module.exports = { fetchEvents, BridgeError, verAtLeast, OWN_URL, OWN_MARK };
+module.exports = { fetchEvents, makeClient, BridgeError, verAtLeast, OWN_URL, OWN_MARK };
