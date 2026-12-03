@@ -12,19 +12,19 @@ const msg = (n, text) => ({ attrs: { "data-message-id": `spaces/abc/messages/${n
 const block = (text) => ({ attrs: { "data-message-id": null }, text });
 // what one `select` returns from a real call (2026-12-03): sender block, then its messages
 const page = [
-  block("Hester Bruikman\n9:05 AM\nhttps://notes.example.org/x"),
+  block("Dana Reyes\n9:05 AM\nhttps://notes.example.org/x"),
   msg("1796313941364607", "https://notes.example.org/x"),
-  block("Julian Ma\n9:17 AM\nYep sounds great thanks Jason\nIt's Ethlabs not EthLabs btw :P"),
-  msg("1796314649295759", "Yep sounds great thanks Jason"),
-  msg("1796314676634143", "It's Ethlabs not EthLabs btw :P"),
-  msg("1796314649295759", "Yep sounds great thanks Jason"), // pinned copy
+  block("Sam Okoye\n9:17 AM\nYep sounds great thanks Lee\nIt's Acme not ACME btw :P"),
+  msg("1796314649295759", "Yep sounds great thanks Lee"),
+  msg("1796314676634143", "It's Acme not ACME btw :P"),
+  msg("1796314649295759", "Yep sounds great thanks Lee"), // pinned copy
 ];
 
 let got = parseItems(page);
 assert.deepStrictEqual(got.map((m) => [m.sender, m.time, m.text]), [
-  ["Hester Bruikman", "9:05 AM", "https://notes.example.org/x"],
-  ["Julian Ma", "9:17 AM", "Yep sounds great thanks Jason"],
-  ["Julian Ma", "9:17 AM", "It's Ethlabs not EthLabs btw :P"],
+  ["Dana Reyes", "9:05 AM", "https://notes.example.org/x"],
+  ["Sam Okoye", "9:17 AM", "Yep sounds great thanks Lee"],
+  ["Sam Okoye", "9:17 AM", "It's Acme not ACME btw :P"],
 ]);
 assert.strictEqual(got[0].at, "2026-12-03T16:05:41.364Z");
 console.log("ok: sender blocks name the messages under them; duplicates drop; send time comes from the id");
@@ -48,11 +48,11 @@ const tabs = [
   { tab_id: 1, url: "https://mail.google.com/" },
   { tab_id: 2, url: "https://meet.google.com/landing" },
   { tab_id: 3, url: "https://meet.google.com/abc-defg-hij", title: "Meet - Other" },
-  { tab_id: 4, url: "https://meet.google.com/njs-rcqq-nor?authuser=0", title: "Meet - PQ sync 🔊" },
+  { tab_id: 4, url: "https://meet.google.com/xyz-abcd-efg?authuser=0", title: "Meet - Team sync 🔊" },
 ];
-assert.strictEqual(pickTab(tabs, "PQ sync").tab_id, 4);
-assert.strictEqual(pickTab(tabs.slice(0, 3), "PQ sync").tab_id, 3);
-assert.strictEqual(pickTab(tabs.slice(0, 2), "PQ sync"), null);
+assert.strictEqual(pickTab(tabs, "Team sync").tab_id, 4);
+assert.strictEqual(pickTab(tabs.slice(0, 3), "Team sync").tab_id, 3);
+assert.strictEqual(pickTab(tabs.slice(0, 2), "Team sync"), null);
 console.log("ok: picks the call tab, by title when there are several");
 
 // Jitsi: what one select returns from a real room (2026-12-03), plus a remote group
@@ -61,7 +61,7 @@ const j = (id, cls, text) => ({ attrs: { id, class: cls }, text });
 const jitsi = [
   j(null, "css-1 chat-message-group local", "me says:\ntest \n\n13:47"),
   j("KsGn_1", "css-2 local", "me says:\ntest \n\n13:47"),
-  j(null, "display-name css-3", "Austin"),
+  j(null, "display-name css-3", "Pat"),
   j(null, "usermessage css-4", "me says:\ntest \n\n13:47"),
   j(null, "sr-only", "me says:"),
   j(null, "timestamp css-5", "13:47"),
@@ -81,7 +81,7 @@ const jitsi = [
 ];
 const jm = parseJitsi(jitsi, new Date(2026, 11, 3, 14, 0));
 assert.deepStrictEqual(jm.map((m) => [m.id, m.sender, m.time, m.text]), [
-  ["KsGn_1", "Austin", "13:47", "test"],
+  ["KsGn_1", "Pat", "13:47", "test"],
   ["m2", "Ann Lee", "13:48", "hello https://x.example/a"],
   ["m3", "Ann Lee", "", "second one"],
   ["m4", "Bo", "", "hi"],
@@ -91,7 +91,7 @@ assert.strictEqual(new Date(jm[0].at).getHours(), 13);
 const jh = [];
 mergeChat(jh, jm);
 assert.deepStrictEqual(jh.map((m) => m.id), ["KsGn_1", "m2", "m3", "m4"]);
-assert.strictEqual(sourceOf({ url: "https://us.meet.ethereum.org/fair-harbors", title: "Fair Harbors | Jitsi Meet" }), "jitsi");
+assert.strictEqual(sourceOf({ url: "https://meet.example.org/some-room", title: "Some Room | Jitsi Meet" }), "jitsi");
 assert.strictEqual(sourceOf({ url: "https://meet.jit.si/room", title: "x" }), "jitsi");
 assert.strictEqual(sourceOf({ url: "https://meet.jit.si/", title: "Jitsi Meet" }), null);
 assert.strictEqual(sourceOf({ url: "https://calls.example.org/room", title: "Room" }), null);
@@ -99,10 +99,10 @@ assert.strictEqual(sourceOf({ url: "https://calls.example.org/room", title: "Roo
 assert.strictEqual(sourceOf({ url: "https://meet.google.com/abc-defg-hij" }), "meet");
 console.log("ok: Jitsi messages parse (sender, time, text) and Jitsi tabs are recognized");
 
-assert.strictEqual(chatText(have.slice(0, 1)), "[9:05 AM] Hester Bruikman: https://notes.example.org/x");
+assert.strictEqual(chatText(have.slice(0, 1)), "[9:05 AM] Dana Reyes: https://notes.example.org/x");
 
 (async () => {
-  const meeting = store.createMeeting("PQ sync");
+  const meeting = store.createMeeting("Team sync");
   let items = page;
   let fail = false;
   const calls = [];
@@ -135,7 +135,7 @@ assert.strictEqual(chatText(have.slice(0, 1)), "[9:05 AM] Hester Bruikman: https
   assert.strictEqual(store.getChat(meeting.id)[3].sender, "Ann");
   console.log("ok: watcher saves new messages, survives a napping bridge, reads once more at stop");
 
-  assert.strictEqual(store.searchMeetings("ethlabs")[0].matchIn, "chat");
+  assert.strictEqual(store.searchMeetings("acme")[0].matchIn, "chat");
   console.log("ok: search finds chat");
 })().catch((e) => {
   console.error(e);
