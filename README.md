@@ -89,10 +89,19 @@ if ! curl -s -o /dev/null "http://localhost:$PORT"; then
     curl -s -o /dev/null "http://localhost:$PORT" && break; sleep 0.5
   done
 fi
+[ "$1" = "--no-ui" ] && exit 0        # the supervisor's restarts: no browser
 open "http://localhost:$PORT"
 EOF
 chmod +x "/Applications/Clawd Scribe.app/Contents/MacOS/Clawd Scribe"
 ```
+
+Then run `tools/install-supervisor.sh` once. It installs a launchd agent that
+restarts the daemon (through the .app, so the grants hold) whenever it is not
+running, and replaces a daemon left over from an earlier login session — that
+one keeps the port but macOS silently denies it the microphone and audio.
+
+System audio only flows while a display is on, so a recording wakes the screen
+and keeps it awake until it stops.
 
 Grant the two permissions once when recording from an .app-launched daemon,
 and they stick across restarts. (Restarting after a code update = quit the

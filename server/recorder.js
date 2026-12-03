@@ -137,6 +137,8 @@ class Recorder extends EventEmitter {
     this.respawned = false;
     this.spawnFails = 0;
     this.retryTimer = null;
+    this.awake = null; // caffeinate holding the display on while we record
+    this.noDisplay = false; // last helper failure was "no display", not a permission
     this.startTime = Date.now();
     this.wavStream = null;
     this.wavBytes = 0;
@@ -158,6 +160,7 @@ class Recorder extends EventEmitter {
     }
 
     if (this.source === "phone") return this.armPhoneWatch();
+    this.holdDisplay();
     this.spawnHelper();
     this.armWatchdog();
   }
@@ -197,7 +200,28 @@ class Recorder extends EventEmitter {
     }, 2000);
   }
 
+  // macOS hands out system audio through a display: with every screen off or
+  // asleep ScreenCaptureKit reports "no displays" and nothing can be captured
+  // (2026-12-02: a recording started 77s after the screens went dark died, and
+  // was misreported as a lost permission). So a recording keeps the display
+  // awake for as long as it runs, and every helper start pokes it awake first.
+  holdDisplay() {
+    if (process.env.SCRIBE_NO_CAFFEINATE) return;
+    try {
+      this.awake = spawn("caffeinate", ["-d", "-i", "-w", String(process.pid)], { stdio: "ignore" });
+      this.awake.on("error", () => {});
+    } catch {}
+  }
+
+  wakeDisplay() {
+    if (process.env.SCRIBE_NO_CAFFEINATE) return;
+    try {
+      spawn("caffeinate", ["-u", "-t", "5"], { stdio: "ignore" }).on("error", () => {});
+    } catch {}
+  }
+
   spawnHelper() {
+    this.wakeDisplay();
     const bin = process.env.AUDIOCAP_BIN || path.join(__dirname, "..", "native", "audiocap");
     this.helper = spawn(bin, [], { stdio: ["ignore", "pipe", "pipe"] });
 
@@ -206,7 +230,10 @@ class Recorder extends EventEmitter {
       for (const line of d.toString().split("\n").filter(Boolean)) {
         try {
           const msg = JSON.parse(line);
-          if (msg.event === "error") this.emit("error", new Error(msg.detail));
+          if (msg.event === "error") {
+            if (/no display|find any displays/i.test(msg.detail || "")) this.noDisplay = true;
+            this.emit("error", new Error(msg.detail));
+          }
           else this.emit("helperLog", msg);
         } catch {
           this.emit("helperLog", { event: "raw", detail: line });
@@ -276,6 +303,7 @@ class Recorder extends EventEmitter {
     }
     if (!buf.length) return;
     this.pcmBytes += buf.length;
+    this.noDisplay = false;
 
     if (this.wavStream) {
       this.wavStream.write(Buffer.from(buf));
@@ -365,6 +393,10 @@ class Recorder extends EventEmitter {
     clearTimeout(this.watchdog);
     clearInterval(this.watchdog);
     clearTimeout(this.retryTimer);
+    if (this.awake) {
+      this.awake.kill("SIGTERM");
+      this.awake = null;
+    }
     if (this.helper) {
       this.helper.kill("SIGTERM");
       this.helper = null;

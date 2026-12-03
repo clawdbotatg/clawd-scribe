@@ -19,6 +19,17 @@ const titles = require("./titles");
 const preflight = require("./preflight");
 const tls = require("./tls");
 
+// Timestamp every log line: the log is the only record of WHEN capture died,
+// and that is what ties a failure to its cause (screen off, session reset, …).
+for (const k of ["log", "error"]) {
+  const orig = console[k].bind(console);
+  const pad = (n) => String(n).padStart(2, "0");
+  console[k] = (...a) => {
+    const d = new Date();
+    orig(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`, ...a);
+  };
+}
+
 const config = configMod.load();
 const WEB_DIR = path.join(__dirname, "..", "web");
 
@@ -207,11 +218,12 @@ function readResumeMarker() {
 // Only a human can un-wedge the TCC grant, so the daemon's job is (1) make
 // sure they find out NOW — on-screen dialog + notification + the exact
 // Settings pane opened — and (2) confirm the fix the moment it lands.
-function enterDeadState(reason) {
+function enterDeadState(reason, opts = {}) {
   if (!captureDead) captureDead = { since: new Date().toISOString(), reason };
-  broadcast({ type: "recError", message: `AUDIO CAPTURE IS DEAD — ${reason} Fix: ${preflight.FIX_STEPS}` });
+  const fix = opts.fix || preflight.FIX_STEPS;
+  broadcast({ type: "recError", message: `AUDIO CAPTURE IS DEAD — ${reason} Fix: ${fix}` });
   broadcast({ type: "captureDead", ...captureDead });
-  preflight.raiseAlarm(config, reason);
+  preflight.raiseAlarm(config, reason, undefined, opts);
   if (!healTimer) {
     healTimer = setInterval(async () => {
       if (recorder) return; // never run a probe under a live recording
@@ -265,10 +277,19 @@ async function handleCaptureDead(meeting) {
     carried = { title: m.title, titleSource: titles.titleSourceOf(m), calendar: m.calendar, calendarOthers: m.calendarOthers };
   } catch {}
   const title = carried.title;
+  const noDisplay = !!(recorder && recorder.noDisplay);
   await stopRecording();
   discardIfEmpty(meeting.id);
   if (attempts >= MAX_CAPTURE_RESTARTS) {
     try { fs.unlinkSync(RESUME_PATH); } catch {}
+    if (noDisplay) {
+      // not a permission problem — say so, and don't send anyone to Settings
+      enterDeadState(
+        `Recording "${title}" got no audio: every screen on the Mac is off and would not wake. macOS only hands out system audio while a display is on.`,
+        { fix: "wake or switch on a screen, then hit Record again.", settings: false }
+      );
+      return;
+    }
     enterDeadState(
       `Recording "${title}" got no audio even after retrying and restarting — macOS has likely wedged the screen-recording permission.`
     );
@@ -516,7 +537,9 @@ async function handle(req, res) {
         }).unref();
         const r = await preflight.probeCapture();
         if (r.ok) markCaptureAlive();
-        else if (!captureDead) enterDeadState(`Capture test failed (${r.error || "no bytes"}).`);
+        else if (preflight.isNoDisplay(r)) {
+          return json(res, 200, { ok: false, bytes: 0, error: "every screen on the Mac is off — wake one and test again (not a permission problem)" });
+        } else if (!captureDead) enterDeadState(`Capture test failed (${r.error || "no bytes"}).`);
         return json(res, 200, { ok: r.ok, bytes: r.bytes, error: r.error });
       }
       // POST /api/record/start  { title }
@@ -732,6 +755,9 @@ server.listen(config.port, config.host, () => {
     if (r.ok) {
       console.error(`[preflight] boot capture self-test OK (${r.bytes} bytes)`);
       markCaptureAlive();
+    } else if (preflight.isNoDisplay(r)) {
+      // screens are off (a restart overnight): not a fault — a recording wakes them itself
+      console.error("[preflight] boot capture self-test skipped — every screen is off");
     } else {
       enterDeadState(
         `Startup self-test got no audio from the capture helper (${r.error || "no bytes"}). Recordings will NOT work until this is fixed.`

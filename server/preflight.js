@@ -52,6 +52,10 @@ function probeCapture({ timeoutMs = 8000, minBytes = 32000 } = {}) {
   });
 }
 
+// A probe that failed only because every screen is off: ScreenCaptureKit has
+// no display to hand system audio through. Not a permission problem.
+const isNoDisplay = (r) => !!r && !r.ok && /no display|find any displays/i.test(r.error || "");
+
 function readAlarmMarker() {
   try { return JSON.parse(fs.readFileSync(ALARM_MARKER, "utf8")); } catch { return null; }
 }
@@ -67,7 +71,10 @@ const q = (s) => JSON.stringify(String(s));
 // optional user hook. File-backed cooldown, because the daemon restarts itself
 // during capture-dead handling and an in-memory timestamp wouldn't survive.
 // exec is injectable for tests. Returns true if the alarm actually fired.
-function raiseAlarm(config, reason, exec = fire) {
+// opts.fix / opts.settings:false — for a dead capture that is NOT a permission
+// problem (e.g. every screen off), so the alarm doesn't send people to Settings.
+function raiseAlarm(config, reason, exec = fire, opts = {}) {
+  const fix = opts.fix || FIX_STEPS;
   const a = (config && config.alerts) || {};
   if (a.enabled === false) return false;
   const cooldownMs = (a.cooldownMin != null ? a.cooldownMin : 10) * 60e3;
@@ -76,13 +83,15 @@ function raiseAlarm(config, reason, exec = fire) {
   fs.mkdirSync(path.dirname(ALARM_MARKER), { recursive: true });
   fs.writeFileSync(ALARM_MARKER, JSON.stringify({ at: new Date().toISOString(), reason }));
   console.error("[preflight] ALARM:", reason);
-  exec("open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]);
+  if (opts.settings !== false) {
+    exec("open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]);
+  }
   exec("osascript", ["-e",
-    `display notification ${q(FIX_STEPS)} with title "Clawd Scribe: audio capture is DEAD" sound name "Basso"`]);
+    `display notification ${q(fix)} with title "Clawd Scribe: audio capture is DEAD" sound name "Basso"`]);
   if (a.dialog !== false) {
     exec("osascript", ["-e",
       `display dialog ${q(
-        reason + "\n\nFix (10 seconds): " + FIX_STEPS +
+        reason + "\n\nFix (10 seconds): " + fix +
         "\n\nClawd Scribe re-tests every minute and will notify you when capture is healthy again."
       )} with title "Clawd Scribe: audio capture is DEAD" buttons {"OK"} default button "OK" with icon caution giving up after 900`]);
   }
@@ -107,4 +116,4 @@ function notifyHealed(exec = fire) {
     `display notification "Audio capture is healthy again — recordings will work." with title "Clawd Scribe: capture healed" sound name "Glass"`]);
 }
 
-module.exports = { probeCapture, raiseAlarm, clearAlarm, notifyHealed, FIX_STEPS, ALARM_MARKER };
+module.exports = { probeCapture, isNoDisplay, raiseAlarm, clearAlarm, notifyHealed, FIX_STEPS, ALARM_MARKER };
