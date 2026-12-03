@@ -55,6 +55,50 @@ assert.strictEqual(pickTab(tabs.slice(0, 3), "PQ sync").tab_id, 3);
 assert.strictEqual(pickTab(tabs.slice(0, 2), "PQ sync"), null);
 console.log("ok: picks the call tab, by title when there are several");
 
+// Jitsi: what one select returns from a real room (2026-12-03), plus a remote group
+const { parseJitsi, sourceOf } = require("../server/chat");
+const j = (id, cls, text) => ({ attrs: { id, class: cls }, text });
+const jitsi = [
+  j(null, "css-1 chat-message-group local", "me says:\ntest \n\n13:47"),
+  j("KsGn_1", "css-2 local", "me says:\ntest \n\n13:47"),
+  j(null, "display-name css-3", "Austin"),
+  j(null, "usermessage css-4", "me says:\ntest \n\n13:47"),
+  j(null, "sr-only", "me says:"),
+  j(null, "timestamp css-5", "13:47"),
+  j(null, "css-1 chat-message-group remote", ""),
+  j("m2", "css-2 remote", ""),
+  j(null, "display-name css-3", "Ann Lee"),
+  j(null, "usermessage css-4", "Ann Lee says:\nhello https://x.example/a \n\n13:48"),
+  j(null, "sr-only", "Ann Lee says:"),
+  j(null, "timestamp css-5", "13:48"),
+  j("m3", "css-2 remote", ""), // same group: no display name of its own
+  j(null, "usermessage css-4", "Ann Lee says:\nsecond one"),
+  j(null, "sr-only", "Ann Lee says:"),
+  j(null, "css-1 chat-message-group remote", ""),
+  j("m4", "css-2 remote", ""), // name element missing: the prefix names the sender
+  j(null, "usermessage css-4", "Bo says:\nhi"),
+  j(null, "sr-only", "Bo says:"),
+];
+const jm = parseJitsi(jitsi, new Date(2026, 11, 3, 14, 0));
+assert.deepStrictEqual(jm.map((m) => [m.id, m.sender, m.time, m.text]), [
+  ["KsGn_1", "Austin", "13:47", "test"],
+  ["m2", "Ann Lee", "13:48", "hello https://x.example/a"],
+  ["m3", "Ann Lee", "", "second one"],
+  ["m4", "Bo", "", "hi"],
+]);
+assert.strictEqual(new Date(jm[0].at).getHours(), 13);
+// not every message has a time: merge keeps page order
+const jh = [];
+mergeChat(jh, jm);
+assert.deepStrictEqual(jh.map((m) => m.id), ["KsGn_1", "m2", "m3", "m4"]);
+assert.strictEqual(sourceOf({ url: "https://us.meet.ethereum.org/fair-harbors", title: "Fair Harbors | Jitsi Meet" }), "jitsi");
+assert.strictEqual(sourceOf({ url: "https://meet.jit.si/room", title: "x" }), "jitsi");
+assert.strictEqual(sourceOf({ url: "https://meet.jit.si/", title: "Jitsi Meet" }), null);
+assert.strictEqual(sourceOf({ url: "https://calls.example.org/room", title: "Room" }), null);
+assert.strictEqual(sourceOf({ url: "https://calls.example.org/room", title: "Room" }, ["calls.example.org"]), "jitsi");
+assert.strictEqual(sourceOf({ url: "https://meet.google.com/abc-defg-hij" }), "meet");
+console.log("ok: Jitsi messages parse (sender, time, text) and Jitsi tabs are recognized");
+
 assert.strictEqual(chatText(have.slice(0, 1)), "[9:05 AM] Hester Bruikman: https://notes.example.org/x");
 
 (async () => {

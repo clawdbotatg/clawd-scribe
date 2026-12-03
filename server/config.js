@@ -94,7 +94,8 @@ const DEFAULTS = {
     command: null, // optional shell hook on alarm; gets $SCRIBE_ALERT_REASON
   },
   chat: {
-    enabled: true, // save the Google Meet chat with the meeting (server/chat.js)
+    enabled: true, // save the Google Meet / Jitsi chat with the meeting (server/chat.js)
+    jitsiHosts: [], // self-hosted Jitsi hostnames whose tab title doesn't say "Jitsi Meet"
     pollSec: 5, // how often the call tab is read while recording
   },
   watcher: {
