@@ -39,7 +39,7 @@ function sentAt(id) {
 // select items → [{ id, sender, time, at, text }]
 function parseItems(items) {
   const out = [];
-  const seen = new Set();
+  const seen = new Map();
   let sender = "";
   let time = "";
   for (const it of items || []) {
@@ -52,14 +52,23 @@ function parseItems(items) {
         sender = lines[0];
         time = lines[1];
       } else if (lines.length && TIME_RE.test(lines[0])) {
-        sender = "";
+        sender = "Me"; // Meet puts no name over your own messages, only the time
         time = lines[0];
       }
       continue;
     }
-    if (seen.has(id) || !text) continue; // a pinned message shows twice
-    seen.add(id);
-    out.push({ id, sender, time, at: sentAt(id), text });
+    if (!text) continue;
+    if (seen.has(id)) {
+      // Seen twice: a pinned copy, or the pin button inside your own message,
+      // which carries the same id. The button's label ("keep", then its
+      // tooltip) trails the message's own text — cut it off.
+      const cut = text.includes("\n") ? -1 : seen.get(id).text.lastIndexOf("\n" + text);
+      if (cut > 0) seen.get(id).text = seen.get(id).text.slice(0, cut).trim();
+      continue;
+    }
+    const m = { id, sender, time, at: sentAt(id), text };
+    seen.set(id, m);
+    out.push(m);
   }
   return out;
 }

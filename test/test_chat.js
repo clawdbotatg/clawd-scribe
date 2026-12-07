@@ -35,6 +35,23 @@ got = parseItems([msg("1796313941364607", "hi")]);
 assert.deepStrictEqual([got.length, got[0].sender, got[0].text], [1, "", "hi"]);
 console.log("ok: messages survive without sender blocks");
 
+// your own messages: a block with the time and no name, and a pin button
+// inside the message that repeats its id
+got = parseItems([
+  block("Dana Reyes\n9:05 AM\nhello"),
+  msg("1796313941364607", "hello"),
+  block("9:06 AM\nhi all\nkeep\nPin message"),
+  msg("1796314000000000", "hi all\nkeep\nPin message"),
+  msg("1796314000000000", "keep"),
+  msg("1796314010000000", "two\nlines"),
+]);
+assert.deepStrictEqual(got.map((m) => [m.sender, m.text]), [
+  ["Dana Reyes", "hello"],
+  ["Me", "hi all"],
+  ["Me", "two\nlines"],
+]);
+console.log("ok: your own messages are from Me, without the pin button's label");
+
 // merge only adds: a message the page dropped stays; an edit updates in place
 const have = parseItems(page);
 assert.strictEqual(mergeChat(have, parseItems(page)), false);
