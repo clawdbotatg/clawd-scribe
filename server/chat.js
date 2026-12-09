@@ -1,4 +1,4 @@
-// Meeting chat: read the call's chat (Google Meet or Jitsi) out of the user's REAL Chrome tab
+// Meeting chat: read the call's chat (Google Meet, Jitsi or Zoom) out of the user's REAL Chrome tab
 // through the clawd-browser bridge (same bridge the calendar uses) while a
 // recording runs, and keep it as chat.json in the meeting folder.
 //
@@ -8,7 +8,8 @@
 // chat panel has been opened in the call.
 //
 // Jitsi (meet.jit.si or self-hosted) is read the same way from its chat
-// panel; see parseJitsi.
+// panel; see parseJitsi. Zoom's web client (a call joined in the browser,
+// not the Zoom app) too; see parseZoom.
 //
 // Meet deletes the chat when the call ends ("Continuous chat is turned off"),
 // and a Jitsi room's chat goes with the tab, so this polls during the recording and only ever ADDS: a message seen once
@@ -145,15 +146,65 @@ function parseJitsi(items, now = new Date()) {
   return out.filter((m) => m.text);
 }
 
+// --- Zoom (web client) ---
+// Only a call joined in the browser (…zoom.us/wc/…): the Zoom app has no tab
+// to read. The whole call sits in an iframe, so the select asks for frames.
+const ZOOM_CALL = /^https:\/\/([a-z0-9-]+\.)*zoom(gov)?\.(us|com)\/wc\//;
+// One select, document order, per message: the sender's name, who it was
+// sent to, the clock time (those three only where Zoom shows a header — a
+// follow-up message from the same person has none), the message row (its
+// aria-label tells a Zoom notice from a person's message) and the text,
+// whose id is the message's own.
+const Z = ".chat-container__chat-list";
+const ZOOM_SELECTOR = [
+  `${Z} .chat-item__sender`,
+  `${Z} .chat-item__receiver`,
+  `${Z} .new-chat-item__chat-info-time-stamp`,
+  `${Z} .new-chat-message__container`,
+  `${Z} .new-chat-message__text-content`,
+].join(", ");
+
+function parseZoom(items, now = new Date()) {
+  const out = [];
+  const seen = new Set();
+  let sender = "";
+  let to = "";
+  let time = "";
+  let notice = false;
+  for (const it of items || []) {
+    const a = it.attrs || {};
+    const cls = ` ${a.class || ""} `;
+    const text = String(it.text || "").replace(/\u202f/g, " ").trim();
+    if (cls.includes(" chat-item__sender ")) {
+      sender = /^you$/i.test(text) ? "Me" : text;
+      to = "";
+    } else if (cls.includes(" chat-item__receiver ")) {
+      to = /^everyone/i.test(text) ? "" : /^you$/i.test(text) ? "Me" : text; // a direct message names who
+    } else if (cls.includes(" new-chat-item__chat-info-time-stamp ")) {
+      time = text;
+    } else if (cls.includes(" new-chat-message__container ")) {
+      // Zoom's own notices ("Message sent before you joined…") have no sender
+      notice = /^undefined to /.test(a["aria-label"] || "");
+    } else if (cls.includes(" new-chat-message__text-content ")) {
+      if (notice || !a.id || !text || seen.has(a.id)) continue;
+      seen.add(a.id);
+      out.push({ id: a.id, sender: to ? `${sender} → ${to}` : sender, time, at: clockToIso(time, now), text });
+    }
+  }
+  return out;
+}
+
 const SOURCES = {
-  meet: { selector: SELECTOR, attrs: ["data-message-id"], parse: parseItems },
-  jitsi: { selector: JITSI_SELECTOR, attrs: ["id", "class"], parse: parseJitsi },
+  meet: { name: "Meet", selector: SELECTOR, attrs: ["data-message-id"], parse: parseItems },
+  jitsi: { name: "Jitsi", selector: JITSI_SELECTOR, attrs: ["id", "class"], parse: parseJitsi },
+  zoom: { name: "Zoom", selector: ZOOM_SELECTOR, attrs: ["id", "class", "aria-label"], parse: parseZoom, frames: true },
 };
 
-// which kind of call a tab is: "meet" | "jitsi" | null
+// which kind of call a tab is: "meet" | "jitsi" | "zoom" | null
 function sourceOf(tab, jitsiHosts = []) {
   const url = String(tab.url || "");
   if (MEET_CALL.test(url)) return "meet";
+  if (ZOOM_CALL.test(url)) return "zoom";
   let u;
   try {
     u = new URL(url);
@@ -207,7 +258,9 @@ function pickTab(tabs, title, jitsiHosts = []) {
 
 async function readChat(cmd, tabId, source = "meet") {
   const src = SOURCES[source];
-  const r = await cmd("select", { tab_id: tabId, selector: src.selector, attrs: src.attrs, max: 5000 }, 6000);
+  const args = { tab_id: tabId, selector: src.selector, attrs: src.attrs, max: 5000 };
+  if (src.frames) args.frames = true; // needs clawd-browser extension ≥ 0.9.3
+  const r = await cmd("select", args, 6000);
   return src.parse((r && r.items) || []);
 }
 
@@ -273,7 +326,7 @@ class ChatWatcher extends EventEmitter {
     const before = this.messages.length;
     if (!mergeChat(this.messages, got)) return;
     this.store.saveChat(this.meeting.id, this.messages);
-    if (!before) this.emit("log", `found the ${this.source === "jitsi" ? "Jitsi" : "Meet"} chat (${this.messages.length} messages)`);
+    if (!before) this.emit("log", `found the ${SOURCES[this.source].name} chat (${this.messages.length} messages)`);
     this.emit("chat", this.messages);
   }
 
@@ -292,7 +345,7 @@ function chatText(messages) {
     .join("\n");
 }
 
-module.exports = { ChatWatcher, parseItems, parseJitsi, sourceOf, clockToIso, readChat, mergeChat, pickTab, sentAt, chatText, SELECTOR, JITSI_SELECTOR, MEET_CALL };
+module.exports = { ChatWatcher, parseItems, parseJitsi, parseZoom, sourceOf, clockToIso, readChat, mergeChat, pickTab, sentAt, chatText, SELECTOR, JITSI_SELECTOR, ZOOM_SELECTOR, MEET_CALL };
 
 // CLI: node server/chat.js <meetingId> — capture into an existing meeting
 // from outside the daemon (e.g. a daemon started before this feature existed

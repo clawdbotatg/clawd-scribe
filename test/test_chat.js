@@ -116,6 +116,49 @@ assert.strictEqual(sourceOf({ url: "https://calls.example.org/room", title: "Roo
 assert.strictEqual(sourceOf({ url: "https://meet.google.com/abc-defg-hij" }), "meet");
 console.log("ok: Jitsi messages parse (sender, time, text) and Jitsi tabs are recognized");
 
+// --- Zoom web client ---
+const { parseZoom } = require("../server/chat");
+const z = (cls, text, id = null, aria = null) => ({ attrs: { id, class: cls, "aria-label": aria }, text });
+const ROW = "new-chat-message__container";
+const TXT = "new-chat-message__text-box new-chat-message__text-content";
+const zoom = [
+  z(ROW, "Message sent before you joined the meeting", "chat-message-content-0", "undefined to null, undefined, Message sent before you joined the meeting"),
+  z(TXT, "Message sent before you joined the meeting", "14-AAAA"),
+  z("chat-item__sender x", "Ann Lee"),
+  z("new-chat-item__chat-info-time-stamp", "9:05 AM"),
+  z(ROW, "first", "chat-message-content-1", "Ann Lee to Everyone, 9:05 AM, first"),
+  z(TXT, "first", "9-{BBBB}"),
+  z(ROW, "follow-up, no header", "chat-message-content-2", "Ann Lee to Everyone, 9:05 AM, follow-up, no header"),
+  z(TXT, "follow-up, no header", "9-{CCCC}"),
+  z("chat-item__sender x", "Bo"),
+  z("chat-item__receiver x", "Everyone"),
+  z("new-chat-item__chat-info-time-stamp", "9:06 AM"),
+  z(ROW, "hi all", "chat-message-content-3", "Bo to Everyone, 9:06 AM, hi all"),
+  z(TXT, "hi all", "8-DDDD"),
+  z("chat-item__sender x", "You"),
+  z("chat-item__receiver x", "Bo"),
+  z("new-chat-item__chat-info-time-stamp", "9:07 AM"),
+  z(ROW, "just you", "chat-message-content-4", "You to Bo, 9:07 AM, just you"),
+  z(TXT, "just you", "8-EEEE"),
+  z(TXT, "just you", "8-EEEE"), // seen twice: kept once
+];
+const zm = parseZoom(zoom, new Date(2026, 11, 9, 10, 0));
+assert.deepStrictEqual(zm.map((m) => [m.id, m.sender, m.time, m.text]), [
+  ["9-{BBBB}", "Ann Lee", "9:05 AM", "first"],
+  ["9-{CCCC}", "Ann Lee", "9:05 AM", "follow-up, no header"],
+  ["8-DDDD", "Bo", "9:06 AM", "hi all"],
+  ["8-EEEE", "Me → Bo", "9:07 AM", "just you"],
+]);
+assert.strictEqual(new Date(zm[2].at).getMinutes(), 6);
+// same-minute messages keep page order through the merge's sort
+const zh = [];
+mergeChat(zh, zm);
+assert.deepStrictEqual(zh.map((m) => m.id), ["9-{BBBB}", "9-{CCCC}", "8-DDDD", "8-EEEE"]);
+assert.strictEqual(sourceOf({ url: "https://app.zoom.us/wc/123/join?x=1", title: "Zoom" }), "zoom");
+assert.strictEqual(sourceOf({ url: "https://acme.zoom.us/wc/join/123" }), "zoom");
+assert.strictEqual(sourceOf({ url: "https://acme.zoom.us/j/123" }), null); // the "open the app" page
+console.log("ok: Zoom web chat parses (sender, direct messages, notices skipped) and Zoom tabs are recognized");
+
 assert.strictEqual(chatText(have.slice(0, 1)), "[9:05 AM] Dana Reyes: https://notes.example.org/x");
 
 (async () => {
