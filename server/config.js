@@ -4,13 +4,17 @@ const os = require("os");
 
 const CONFIG_PATH = path.join(__dirname, "..", "data", "config.json");
 
+// large-v3-turbo first: on a real call small.en dropped whole phrases and
+// mangled names that turbo got right, and turbo still runs ~7x real time on
+// Apple Silicon (2026-12-10 audit). small.en stays as the low-RAM fallback.
+const WHISPER_NAMES = ["ggml-large-v3-turbo.bin", "ggml-small.en.bin", "ggml-base.en.bin"];
+const WHISPER_DIRS = [
+  path.join(__dirname, "..", "data", "models"),
+  path.join(os.homedir(), "whisper-models"),
+];
+
 function findWhisperModel() {
-  const candidates = [
-    path.join(__dirname, "..", "data", "models", "ggml-small.en.bin"),
-    path.join(os.homedir(), "whisper-models", "ggml-small.en.bin"),
-    path.join(os.homedir(), "whisper-models", "ggml-base.en.bin"),
-    path.join(os.homedir(), "whisper-models", "ggml-large.bin"),
-  ];
+  const candidates = WHISPER_NAMES.flatMap((n) => WHISPER_DIRS.map((d) => path.join(d, n)));
   return candidates.find((p) => fs.existsSync(p)) || candidates[0];
 }
 
@@ -35,12 +39,15 @@ const DEFAULTS = {
   whisperBin: null, // resolved below if absent (see resolveWhisperBin)
   whisperModel: null, // resolved below if absent
   whisperThreads: 4,
-  // Any OpenAI-compatible or Ollama endpoint works here. Local by default.
+  // Any Ollama or OpenAI-compatible endpoint (llama-server, LM Studio…) works
+  // here. Local by default. Optional: "fallback": { url, model } is used when
+  // this one is down; "numCtx" overrides the auto-sized Ollama context.
   llm: {
     url: "http://localhost:11434",
     // Must fit in RAM alongside OBS + Chrome — a 35B model here wired all
-    // 24 GB and swap-thrashed the whole machine (2026-08-05).
-    model: "qwen3:4b",
+    // 24 GB and swap-thrashed the whole machine (2026-08-05). qwen3.5:4b
+    // wrote clearly better notes than qwen3:4b on a real call (2026-12-10).
+    model: "qwen3.5:4b",
   },
   // HTTPS twin of the server (self-signed) so a phone can record: iPhone
   // Safari only gives the mic to https pages. LAN only — off when host is
@@ -115,6 +122,12 @@ const DEFAULTS = {
 function migrate(cfg) {
   // the pre-meeting self-test no longer reads the calendar
   if (cfg.alerts) delete cfg.alerts.preflightLookaheadMin;
+  // 2026-12-10: large-v3-turbo is the default speech model. A config still on
+  // small.en moves up once a turbo file is sitting next to it.
+  if (cfg.whisperModel && path.basename(cfg.whisperModel) === "ggml-small.en.bin" &&
+      fs.existsSync(path.join(path.dirname(cfg.whisperModel), WHISPER_NAMES[0]))) {
+    cfg.whisperModel = path.join(path.dirname(cfg.whisperModel), WHISPER_NAMES[0]);
+  }
   const cal = cfg.calendar;
   if (!cal) return;
   // 2026-09-23: titles come from the calendar again, read at Record. The old

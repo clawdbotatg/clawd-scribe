@@ -1,4 +1,5 @@
-// Note generation via a local LLM (Ollama's /api/chat, streaming NDJSON).
+// Note generation via a local LLM: Ollama's /api/chat, or any
+// OpenAI-compatible /v1/chat/completions server (llama-server, LM Studio…).
 // The endpoint and model come from data/config.json.
 
 const { chatText } = require("./chat");
@@ -58,6 +59,61 @@ function calendarBlock(cal) {
   return lines.join("\n") + "\n\n";
 }
 
+// One streamed line -> the text it carries. Handles both wire formats:
+// Ollama NDJSON ({"message":{"content"}}) and OpenAI SSE
+// (data: {"choices":[{"delta":{"content"}}]}). Thinking tokens ride in
+// separate fields on both and are ignored.
+function tokenFromLine(line) {
+  let t = line.trim();
+  if (t.startsWith("data:")) t = t.slice(5).trim();
+  if (!t || t === "[DONE]" || t[0] !== "{") return "";
+  let obj;
+  try {
+    obj = JSON.parse(t);
+  } catch {
+    return "";
+  }
+  if (obj.error) throw new Error(typeof obj.error === "string" ? obj.error : obj.error.message || JSON.stringify(obj.error));
+  if (obj.message) return obj.message.content || "";
+  const c = obj.choices && obj.choices[0];
+  return (c && c.delta && c.delta.content) || "";
+}
+
+// Ollama sizes a model's memory by its context window, and its default window
+// is huge on big machines (262k — a 4B model took 42 GB that way). Ask for
+// just what this prompt needs: ~3 chars/token, plus room for thinking + notes.
+function contextFor(messages) {
+  const chars = messages.reduce((n, m) => n + m.content.length, 0);
+  return Math.ceil((chars / 3 + 16384) / 8192) * 8192;
+}
+
+// POST the chat and return the streaming response. Ollama's own API first; a
+// server without it (llama-server, LM Studio, mlx_lm.server…) answers 404, so
+// fall back to the OpenAI-style route.
+async function openStream(llm, messages) {
+  const base = llm.url.replace(/\/$/, "").replace(/\/v1$/, "");
+  const post = (route, extra) =>
+    fetch(base + route, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: llm.model, stream: true, messages, ...extra }),
+    });
+  let res;
+  try {
+    res = await post("/api/chat", { options: { num_ctx: llm.numCtx || contextFor(messages) } });
+    if (res.status === 404) {
+      const alt = await post("/v1/chat/completions");
+      if (alt.status !== 404) res = alt;
+    }
+  } catch (e) {
+    throw new Error(`LLM endpoint ${llm.url} unreachable: ${(e.cause && e.cause.code) || e.message}`);
+  }
+  if (!res.ok) {
+    throw new Error(`LLM endpoint ${llm.url} returned ${res.status}: ${await res.text()}`);
+  }
+  return res;
+}
+
 async function generateNotes({ transcript, userNotes, title, speakers = {}, calendar = null, chat = [] }, config, onToken) {
   const transcriptText = transcript
     .map((s) => {
@@ -76,20 +132,18 @@ async function generateNotes({ transcript, userNotes, title, speakers = {}, cale
   }
   user += `Transcript:\n${transcriptText}`;
 
-  const res = await fetch(config.llm.url.replace(/\/$/, "") + "/api/chat", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      model: config.llm.model,
-      stream: true,
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: user },
-      ],
-    }),
-  });
-  if (!res.ok) {
-    throw new Error(`LLM endpoint ${config.llm.url} returned ${res.status}: ${await res.text()}`);
+  const messages = [
+    { role: "system", content: SYSTEM_PROMPT },
+    { role: "user", content: user },
+  ];
+  let res;
+  try {
+    res = await openStream(config.llm, messages);
+  } catch (e) {
+    // Main endpoint down or erroring: use the fallback model if one is set.
+    if (!config.llm.fallback) throw e;
+    console.error(`[notes] ${config.llm.model} failed (${e.message}) — using fallback ${config.llm.fallback.model}`);
+    res = await openStream(config.llm.fallback, messages);
   }
 
   let full = "";
@@ -103,22 +157,14 @@ async function generateNotes({ transcript, userNotes, title, speakers = {}, cale
     const lines = pending.split("\n");
     pending = lines.pop();
     for (const line of lines) {
-      if (!line.trim()) continue;
-      let obj;
-      try {
-        obj = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      const tok = obj.message && obj.message.content;
+      const tok = tokenFromLine(line);
       if (tok) {
         full += tok;
         if (onToken) onToken(tok);
       }
-      if (obj.error) throw new Error(obj.error);
     }
   }
   return stripThinking(full).trim();
 }
 
-module.exports = { generateNotes };
+module.exports = { generateNotes, tokenFromLine, contextFor };

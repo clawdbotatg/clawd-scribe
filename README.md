@@ -36,14 +36,17 @@ clawd-scribe records your Google Meet / Zoom / whatever calls **without a bot jo
 # 1. transcription engine
 brew install whisper-cpp
 
-# 2. a whisper model (small.en is a good speed/quality tradeoff)
+# 2. a whisper model. large-v3-turbo (1.6 GB) is the default: much better with
+#    names, accents and jargon, still ~7x real time on Apple Silicon.
+#    Low on RAM? ggml-small.en.bin (466 MB) also works, less accurately.
 mkdir -p ~/whisper-models
-curl -L -o ~/whisper-models/ggml-small.en.bin \
-  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin
+curl -L -o ~/whisper-models/ggml-large-v3-turbo.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
 
 # 3. local LLM for note generation
 brew install ollama        # or download from ollama.com
-ollama pull qwen3.6:35b-a3b-q4_K_M   # or any model you like
+ollama pull qwen3.5:4b     # small default (5 GB RAM). Notes get much better
+                           # with a big model: qwen4 if you have ~48 GB+ free
 
 # 4. speaker-diarization models (optional but recommended)
 mkdir -p data/models && cd data/models
@@ -178,11 +181,12 @@ Edit `data/config.json` (created on first run):
   "port": 3123,
   "host": "0.0.0.0",      // serve the LAN; "127.0.0.1" = this machine only
   "whisperBin": "whisper-cli",
-  "whisperModel": "/path/to/ggml-small.en.bin",
+  "whisperModel": "/path/to/ggml-large-v3-turbo.bin",
   "whisperThreads": 4,
   "llm": {
-    "url": "http://localhost:11434",   // any Ollama-compatible endpoint
-    "model": "qwen3.6:35b-a3b-q4_K_M"
+    "url": "http://localhost:11434",   // Ollama, or any OpenAI-compatible server (llama-server, LM Studio)
+    "model": "qwen3.5:4b",
+    "fallback": { "url": "http://localhost:11434", "model": "qwen3.5:4b" }  // optional: used when the main one is down
   },
   "https": { "enabled": true, "port": 3124 },  // self-signed https for the phone recorder
   "keepAudio": true,      // save audio.wav per meeting (~230 MB/hour, stereo)
