@@ -6,3 +6,4 @@ native/calpeek
 .DS_Store
 ios/build/
 ios/*.xcodeproj/
+build/
