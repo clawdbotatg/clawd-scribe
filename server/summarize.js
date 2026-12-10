@@ -100,9 +100,16 @@ async function openStream(llm, messages) {
     });
   let res;
   try {
-    res = await post("/api/chat", { options: { num_ctx: llm.numCtx || contextFor(messages) } });
+    // "think": false skips a thinking model's reasoning pass — on a small
+    // machine that pass is most of the wait (8 of 9 minutes on an M4 mini).
+    const think = typeof llm.think === "boolean";
+    res = await post("/api/chat", {
+      options: { num_ctx: llm.numCtx || contextFor(messages) },
+      ...(think ? { think: llm.think } : {}),
+    });
     if (res.status === 404) {
-      const alt = await post("/v1/chat/completions");
+      const alt = await post("/v1/chat/completions",
+        think ? { chat_template_kwargs: { enable_thinking: llm.think } } : {});
       if (alt.status !== 404) res = alt;
     }
   } catch (e) {

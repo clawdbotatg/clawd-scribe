@@ -39,6 +39,9 @@ const input = { transcript: [{ t: 5, who: "me", text: "hello there" }], userNote
   assert.strictEqual(await generateNotes(input, { llm: { url: ollama.url, model: "m" } }), "## Summary");
   assert.strictEqual(seen.url, "/api/chat");
   assert.strictEqual(seen.body.options.num_ctx, 24576);
+  assert.ok(!("think" in seen.body)); // unset = the model's own default
+  await generateNotes(input, { llm: { url: ollama.url, model: "m", think: false } });
+  assert.strictEqual(seen.body.think, false);
 
   // OpenAI-style server: /api/chat is 404, SSE on /v1/chat/completions
   const oai = await serve((req, res) => {

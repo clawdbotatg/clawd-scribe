@@ -41,7 +41,9 @@ const DEFAULTS = {
   whisperThreads: 4,
   // Any Ollama or OpenAI-compatible endpoint (llama-server, LM Studio…) works
   // here. Local by default. Optional: "fallback": { url, model } is used when
-  // this one is down; "numCtx" overrides the auto-sized Ollama context.
+  // this one is down; "numCtx" overrides the auto-sized Ollama context;
+  // "think": false turns off a thinking model's reasoning (much faster on a
+  // small machine).
   llm: {
     url: "http://localhost:11434",
     // Must fit in RAM alongside OBS + Chrome — a 35B model here wired all
