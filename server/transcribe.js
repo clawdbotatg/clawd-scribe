@@ -1,5 +1,10 @@
-// Wraps whisper-cli: writes a PCM chunk to a temp WAV, transcribes it,
+// Speech to text for one PCM chunk: writes a temp WAV, transcribes it,
 // returns cleaned text. Runs are serialized by the caller (recorder.js).
+//
+// Two engines. transcribe.cpp (config.stt, e.g. Qwen3-ASR) is used when its
+// binary and model are installed: it takes a glossary, so names and jargon
+// come out right ("ECDSA", not "DCDSA"). whisper-cli is the default and the
+// fallback for any chunk the first engine fails on.
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -12,7 +17,7 @@ const TMP_DIR = path.join(__dirname, "..", "data", "tmp");
 const JUNK = [
   /^[([][^)\]]{0,80}[)\]]$/,
   /^\*[^*]{0,80}\*$/,
-  /^(thank you\.?|thanks for watching!?|you)$/i,
+  /^(thank you\.?|thanks for watching!?|you|okay\.?)$/i, // "Okay." = Qwen3-ASR on silence
 ];
 
 function wavHeader(numSamples, sampleRate = 16000, channels = 1) {
@@ -41,31 +46,81 @@ function cleanLine(line) {
   return t;
 }
 
-async function transcribeChunk(pcm, config) {
+function run(bin, args) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(bin, args);
+    let out = "";
+    let err = "";
+    proc.stdout.on("data", (d) => (out += d));
+    proc.stderr.on("data", (d) => (err += d));
+    proc.on("error", reject);
+    proc.on("close", (code) => {
+      if (code !== 0) reject(new Error(`${path.basename(bin)} exit ${code}: ${(err || out).slice(-400)}`));
+      else resolve(out);
+    });
+  });
+}
+
+function sttInstalled(config) {
+  const s = config.stt || {};
+  return !!(s.bin && s.model && fs.existsSync(s.bin) && fs.existsSync(s.model));
+}
+
+// The glossary for one meeting: the user's own terms (config.vocabulary),
+// then what this meeting already knows — its title, the invite's people, the
+// names put on speakers. Earlier terms win when the list is capped.
+function vocabularyFor(meta, config) {
+  const terms = [...(config.vocabulary || [])];
+  if (meta) {
+    if (meta.titleSource && meta.titleSource !== "default") terms.push(meta.title);
+    const cal = meta.calendar;
+    if (cal) for (const a of [cal.organizer, ...(cal.attendees || [])]) if (a && a.name) terms.push(a.name);
+    for (const name of Object.values(meta.speakers || {})) if (!/^Speaker \d+$/.test(name)) terms.push(name);
+  }
+  const seen = new Set();
+  const out = [];
+  for (const t of terms) {
+    const clean = String(t || "").replace(/[,\s]+/g, " ").trim();
+    if (!clean || clean.length > 60 || seen.has(clean.toLowerCase())) continue;
+    seen.add(clean.toLowerCase());
+    out.push(clean);
+  }
+  return out.slice(0, 80);
+}
+
+let warnedStt = 0;
+async function transcribeChunk(pcm, config, terms = []) {
   fs.mkdirSync(TMP_DIR, { recursive: true });
-  const wavPath = path.join(TMP_DIR, `chunk-${Date.now()}-${process.pid}.wav`);
+  const base = path.join(TMP_DIR, `chunk-${Date.now()}-${process.pid}`);
+  const wavPath = base + ".wav";
+  const outPath = base + ".txt";
   fs.writeFileSync(wavPath, Buffer.concat([wavHeader(pcm.length / 2), pcm]));
 
   try {
-    const text = await new Promise((resolve, reject) => {
-      const args = [
+    let text = null;
+    if (sttInstalled(config)) {
+      try {
+        const args = ["-q", "-l", "en", "-m", config.stt.model, "-o", outPath];
+        if (terms.length) args.push("--vocabulary", terms.join(","));
+        await run(config.stt.bin, [...args, wavPath]);
+        text = fs.readFileSync(outPath, "utf8");
+      } catch (e) {
+        // never lose a chunk to the new engine: whisper takes it
+        if (Date.now() - warnedStt > 60000) {
+          warnedStt = Date.now();
+          console.error(`[stt] ${e.message} — using whisper`);
+        }
+      }
+    }
+    if (text === null) {
+      text = await run(config.whisperBin, [
         "-m", config.whisperModel,
         "-f", wavPath,
         "-nt",            // no timestamps; we track chunk offsets ourselves
         "--no-prints",
         "-t", String(config.whisperThreads),
-      ];
-      const proc = spawn(config.whisperBin, args);
-      let out = "";
-      let err = "";
-      proc.stdout.on("data", (d) => (out += d));
-      proc.stderr.on("data", (d) => (err += d));
-      proc.on("error", reject);
-      proc.on("close", (code) => {
-        if (code !== 0) reject(new Error(`whisper-cli exit ${code}: ${err.slice(-400)}`));
-        else resolve(out);
-      });
-    });
+      ]);
+    }
     return text
       .split("\n")
       .map(cleanLine)
@@ -74,7 +129,8 @@ async function transcribeChunk(pcm, config) {
       .trim();
   } finally {
     fs.rmSync(wavPath, { force: true });
+    fs.rmSync(outPath, { force: true });
   }
 }
 
-module.exports = { transcribeChunk, wavHeader };
+module.exports = { transcribeChunk, wavHeader, vocabularyFor, sttInstalled };

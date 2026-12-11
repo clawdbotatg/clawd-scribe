@@ -12,6 +12,7 @@ const mcp = require("../mcp/server");
 const configMod = require("./config");
 const { Recorder } = require("./recorder");
 const { generateNotes } = require("./summarize");
+const { sttInstalled } = require("./transcribe");
 const { diarizeMeeting, modelsAvailable } = require("./diarize");
 const { Watcher } = require("./watcher");
 const { ChatWatcher } = require("./chat");
@@ -509,7 +510,7 @@ async function handle(req, res) {
           lanUrl: lan ? `http://${lan}:${config.port}` : null,
           // the phone recorder page (https — iPhone needs it for the mic)
           phoneUrl: lan && httpsServer && httpsServer.listening ? `https://${lan}:${config.https.port}/phone` : null,
-          config: { llm: config.llm, whisperModel: config.whisperModel },
+          config: { llm: config.llm, whisperModel: config.whisperModel, sttModel: sttInstalled(config) ? config.stt.model : null },
         });
       }
       // GET /api/watcher/debug — live vision-pipeline state for the debug UI
@@ -780,6 +781,7 @@ server.listen(config.port, config.host, () => {
       console.log(`             on the LAN at http://${addr}:${config.port}`);
     }
   }
+  if (sttInstalled(config)) console.log(`speech model: ${config.stt.model} (whisper is the fallback)`);
   console.log(`whisper model: ${config.whisperModel}`);
   console.log(`llm: ${config.llm.model} @ ${config.llm.url}`);
   resumeAfterRestart();

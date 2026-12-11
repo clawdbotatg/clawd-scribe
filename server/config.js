@@ -18,6 +18,14 @@ function findWhisperModel() {
   return candidates.find((p) => fs.existsSync(p)) || candidates[0];
 }
 
+// The optional second speech engine: transcribe.cpp running Qwen3-ASR
+// (tools/install-stt.sh puts both under data/). Used only when both exist.
+function findStt() {
+  const bin = path.join(__dirname, "..", "data", "bin", "transcribe-cli");
+  const model = path.join(__dirname, "..", "data", "models", "Qwen3-ASR-1.7B-Q8_0.gguf");
+  return { bin: fs.existsSync(bin) ? bin : null, model: fs.existsSync(model) ? model : null };
+}
+
 // Resolve whisper-cli to an ABSOLUTE path. The daemon is often launched from the
 // "Clawd Scribe.app" bundle, and apps launched from Finder do NOT inherit the
 // shell's Homebrew PATH — so a bare "whisper-cli" spawn dies with ENOENT even
@@ -39,6 +47,13 @@ const DEFAULTS = {
   whisperBin: null, // resolved below if absent (see resolveWhisperBin)
   whisperModel: null, // resolved below if absent
   whisperThreads: 4,
+  // Better speech engine, when installed (tools/install-stt.sh): Qwen3-ASR via
+  // transcribe.cpp. null = look in data/bin + data/models at every start.
+  // Whisper stays as the fallback.
+  stt: { bin: null, model: null },
+  // Your words: names, projects, jargon. Qwen3-ASR spells these right; the
+  // meeting's title, invitees and named speakers are added automatically.
+  vocabulary: [],
   // Any Ollama or OpenAI-compatible endpoint (llama-server, LM Studio…) works
   // here. Local by default. Optional: "fallback": { url, model } is used when
   // this one is down; "numCtx" overrides the auto-sized Ollama context;
@@ -165,6 +180,7 @@ function load() {
     chat: { ...DEFAULTS.chat, ...(cfg.chat || {}) },
     https: { ...DEFAULTS.https, ...(cfg.https || {}) },
   };
+  merged.stt = { ...DEFAULTS.stt, ...(cfg.stt || {}) };
   if (!merged.whisperModel) merged.whisperModel = findWhisperModel();
   if (!merged.whisperBin) merged.whisperBin = resolveWhisperBin();
   // Persist so the user has a file to edit.
@@ -172,6 +188,9 @@ function load() {
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(merged, null, 2));
   // PORT env overrides for this run only — applied after persisting so a
   // temporary override never gets baked into config.json.
+  // filled in after persisting, so installing the engine later just works
+  const found = findStt();
+  merged.stt = { bin: merged.stt.bin || found.bin, model: merged.stt.model || found.model };
   if (process.env.PORT) merged.port = Number(process.env.PORT);
   if (process.env.HOST) merged.host = process.env.HOST;
   return merged;

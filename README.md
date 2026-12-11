@@ -43,6 +43,11 @@ mkdir -p ~/whisper-models
 curl -L -o ~/whisper-models/ggml-large-v3-turbo.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
 
+# 2b. optional, better speech: Qwen3-ASR via transcribe.cpp (2.2 GB, needs cmake).
+#     Takes a glossary — put your names and jargon in "vocabulary" in
+#     data/config.json. Whisper stays installed as the fallback.
+tools/install-stt.sh
+
 # 3. local LLM for note generation
 brew install ollama        # or download from ollama.com
 ollama pull qwen3.5:4b     # small default (5 GB RAM). Notes get much better
@@ -183,6 +188,7 @@ Edit `data/config.json` (created on first run):
   "whisperBin": "whisper-cli",
   "whisperModel": "/path/to/ggml-large-v3-turbo.bin",
   "whisperThreads": 4,
+  "vocabulary": ["ECDSA", "Zama"],  // your names + jargon, for the Qwen3-ASR engine
   "llm": {
     "url": "http://localhost:11434",   // Ollama, or any OpenAI-compatible server (llama-server, LM Studio)
     "model": "qwen3.5:4b",

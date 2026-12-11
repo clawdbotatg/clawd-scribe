@@ -8,7 +8,7 @@ const { spawn } = require("child_process");
 const { EventEmitter } = require("events");
 const fs = require("fs");
 const path = require("path");
-const { transcribeChunk, wavHeader } = require("./transcribe");
+const { transcribeChunk, wavHeader, vocabularyFor } = require("./transcribe");
 
 const RATE = 16000;
 const BYTES_PER_SEC = RATE * 2; // per mono channel
@@ -374,7 +374,12 @@ class Recorder extends EventEmitter {
   enqueue(pcm, who, startSec, durSec) {
     this.queue = this.queue
       .then(async () => {
-        const text = await transcribeChunk(pcm, this.config);
+        // read fresh each chunk: names arrive during the call
+        let terms = [];
+        try {
+          terms = vocabularyFor(this.store.getMeta(this.meeting.id), this.config);
+        } catch {}
+        const text = await transcribeChunk(pcm, this.config, terms);
         if (text) {
           const segment = {
             t: Math.round(startSec),
