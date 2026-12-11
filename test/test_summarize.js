@@ -60,6 +60,19 @@ const input = { transcript: [{ t: 5, who: "me", text: "hello there" }], userNote
   assert.strictEqual(seen.body.model, "small");
   await assert.rejects(generateNotes(input, { llm: { url: dead, model: "big" } }), /unreachable/);
 
+  // all thinking, no notes -> one retry with thinking off; still nothing -> error
+  const calls = [];
+  const thinker = await serve((req, res, body) => {
+    calls.push(body.think);
+    res.end(body.think === false ? '{"message":{"content":"## Ok"}}\n' : '{"message":{"thinking":"hmm","content":""}}\n');
+  });
+  assert.strictEqual(await generateNotes(input, { llm: { url: thinker.url, model: "m" } }), "## Ok");
+  assert.deepStrictEqual(calls, [undefined, false]);
+  assert.strictEqual(seen.body.options.num_predict, 12288);
+  const mute = await serve((req, res) => res.end('{"message":{"content":""}}\n'));
+  await assert.rejects(generateNotes(input, { llm: { url: mute.url, model: "m", think: false } }), /returned no notes/);
+  thinker.srv.close(); mute.srv.close();
+
   ollama.srv.close(); oai.srv.close();
   console.log("test_summarize: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

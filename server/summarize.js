@@ -87,6 +87,11 @@ function contextFor(messages) {
   return Math.ceil((chars / 3 + 16384) / 8192) * 8192;
 }
 
+// Cap on thinking + notes tokens. A 9B model once thought for 40 minutes,
+// filled its whole context and wrote nothing (2026-12-10); real notes with
+// thinking have needed under 8k.
+const MAX_OUT = 12288;
+
 // POST the chat and return the streaming response. Ollama's own API first; a
 // server without it (llama-server, LM Studio, mlx_lm.server…) answers 404, so
 // fall back to the OpenAI-style route.
@@ -104,12 +109,12 @@ async function openStream(llm, messages) {
     // machine that pass is most of the wait (8 of 9 minutes on an M4 mini).
     const think = typeof llm.think === "boolean";
     res = await post("/api/chat", {
-      options: { num_ctx: llm.numCtx || contextFor(messages) },
+      options: { num_ctx: llm.numCtx || contextFor(messages), num_predict: MAX_OUT },
       ...(think ? { think: llm.think } : {}),
     });
     if (res.status === 404) {
       const alt = await post("/v1/chat/completions",
-        think ? { chat_template_kwargs: { enable_thinking: llm.think } } : {});
+        { max_tokens: MAX_OUT, ...(think ? { chat_template_kwargs: { enable_thinking: llm.think } } : {}) });
       if (alt.status !== 404) res = alt;
     }
   } catch (e) {
@@ -143,35 +148,49 @@ async function generateNotes({ transcript, userNotes, title, speakers = {}, cale
     { role: "system", content: SYSTEM_PROMPT },
     { role: "user", content: user },
   ];
-  let res;
+  // One full attempt with one model: stream it, return the notes text.
+  const ask = async (llm) => {
+    const res = await openStream(llm, messages);
+    let full = "";
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop();
+      for (const line of lines) {
+        const tok = tokenFromLine(line);
+        if (tok) {
+          full += tok;
+          if (onToken) onToken(tok);
+        }
+      }
+    }
+    return stripThinking(full).trim();
+  };
+
+  let llm = config.llm;
+  let notes;
   try {
-    res = await openStream(config.llm, messages);
+    notes = await ask(llm);
   } catch (e) {
     // Main endpoint down or erroring: use the fallback model if one is set.
     if (!config.llm.fallback) throw e;
-    console.error(`[notes] ${config.llm.model} failed (${e.message}) — using fallback ${config.llm.fallback.model}`);
-    res = await openStream(config.llm.fallback, messages);
+    console.error(`[notes] ${llm.model} failed (${e.message}) — using fallback ${config.llm.fallback.model}`);
+    llm = config.llm.fallback;
+    notes = await ask(llm);
   }
-
-  let full = "";
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let pending = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    pending += decoder.decode(value, { stream: true });
-    const lines = pending.split("\n");
-    pending = lines.pop();
-    for (const line of lines) {
-      const tok = tokenFromLine(line);
-      if (tok) {
-        full += tok;
-        if (onToken) onToken(tok);
-      }
-    }
+  // Nothing came out: the model spent its whole budget thinking. Once more
+  // with thinking off; never save an empty page as the notes.
+  if (!notes && llm.think !== false) {
+    console.error(`[notes] ${llm.model} wrote nothing — retrying with thinking off`);
+    notes = await ask({ ...llm, think: false });
   }
-  return stripThinking(full).trim();
+  if (!notes) throw new Error(`${llm.model} returned no notes`);
+  return notes;
 }
 
 module.exports = { generateNotes, tokenFromLine, contextFor };
