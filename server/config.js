@@ -125,6 +125,9 @@ const DEFAULTS = {
   watcher: {
     enabled: true, // watch the meeting window for names + active speaker
     patterns: ["meet", "zoom", "teams", "webex"],
+    // Stop a recording by itself this many minutes after the meeting window is
+    // gone and the other side has gone quiet. 0 = never.
+    autoStopMin: 10,
     // active-speaker tile border colors: Meet blues (classic + current
     // light-cornflower #a8c7fa frame), Zoom green. Sampled from a real
     // 2026-06 Meet call where the old blues matched zero pixels.

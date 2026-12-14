@@ -88,6 +88,20 @@ function vocabularyFor(meta, config) {
   return out.slice(0, 80);
 }
 
+// Qwen3-ASR on silence (or on speech it can't make out) recites the glossary
+// it was handed instead of saying nothing — a whole meeting's transcript
+// filled with the same term list (2026-12-14). Four or more glossary terms
+// back to back with nothing between them is that echo, never speech: cut it.
+function stripGlossaryEcho(text, terms) {
+  if (!terms || terms.length < 4) return text;
+  const alt = [...terms]
+    .sort((a, b) => b.length - a.length)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[\\s,]+"))
+    .join("|");
+  const echo = new RegExp(`(?:(?<![\\w-])(?:${alt})(?![\\w-])[\\s,.;:]*){4,}`, "gi");
+  return text.replace(echo, " ").replace(/\s+/g, " ").trim();
+}
+
 let warnedStt = 0;
 async function transcribeChunk(pcm, config, terms = []) {
   fs.mkdirSync(TMP_DIR, { recursive: true });
@@ -103,7 +117,7 @@ async function transcribeChunk(pcm, config, terms = []) {
         const args = ["-q", "-l", "en", "-m", config.stt.model, "-o", outPath];
         if (terms.length) args.push("--vocabulary", terms.join(","));
         await run(config.stt.bin, [...args, wavPath]);
-        text = fs.readFileSync(outPath, "utf8");
+        text = stripGlossaryEcho(fs.readFileSync(outPath, "utf8"), terms);
       } catch (e) {
         // never lose a chunk to the new engine: whisper takes it
         if (Date.now() - warnedStt > 60000) {
@@ -133,4 +147,4 @@ async function transcribeChunk(pcm, config, terms = []) {
   }
 }
 
-module.exports = { transcribeChunk, wavHeader, vocabularyFor, sttInstalled };
+module.exports = { transcribeChunk, wavHeader, vocabularyFor, sttInstalled, stripGlossaryEcho };

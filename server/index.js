@@ -15,6 +15,7 @@ const { generateNotes } = require("./summarize");
 const { sttInstalled } = require("./transcribe");
 const { diarizeMeeting, modelsAvailable } = require("./diarize");
 const { Watcher } = require("./watcher");
+const { shouldAutoStop } = require("./autostop");
 const { ChatWatcher } = require("./chat");
 const calendar = require("./calendar");
 const titles = require("./titles");
@@ -40,6 +41,8 @@ let watcher = null; // active Watcher or null
 let watcherStatus = null; // last watcher status, so reloads can re-show the badge
 let chatWatcher = null; // active ChatWatcher (the call's Meet chat) or null
 let activeMeeting = null;
+let autoStop = { sawWindow: false, goneSince: 0, lastThemAt: 0 }; // see server/autostop.js
+let autoStopTimer = null;
 let captureDead = null; // { since, reason, kind: "permission"|"display" } while capture is known broken
 let healTimer = null;
 
@@ -73,9 +76,11 @@ function startRecording(title, resumed = null, source = "mac") {
   activeMeeting = meeting;
   recorder = new Recorder(meeting, config, store, { source });
 
-  recorder.on("segment", (segment) =>
-    broadcast({ type: "segment", meetingId: meeting.id, segment })
-  );
+  autoStop = { sawWindow: false, goneSince: 0, lastThemAt: Date.now() };
+  recorder.on("segment", (segment) => {
+    if (segment.who !== "me") autoStop.lastThemAt = Date.now();
+    broadcast({ type: "segment", meetingId: meeting.id, segment });
+  });
   recorder.on("level", (rms) => {
     // real Mac PCM flowing is the ground-truth heal signal (phone audio says
     // nothing about this Mac's capture grant)
@@ -102,8 +107,17 @@ function startRecording(title, resumed = null, source = "mac") {
     watcher.on("status", (s) => {
       console.error("[meetwatch]", s.watching ? `watching: ${s.title}` : "no meeting window");
       watcherStatus = s;
+      if (s.watching) { autoStop.sawWindow = true; autoStop.goneSince = 0; }
+      else if (!autoStop.goneSince) autoStop.goneSince = Date.now();
       broadcast({ type: "watcher", ...s });
     });
+    // the call ended and nobody pressed stop (server/autostop.js)
+    autoStopTimer = setInterval(() => {
+      const minutes = config.watcher.autoStopMin;
+      if (activeMeeting !== meeting || !shouldAutoStop({ now: Date.now(), ...autoStop, minutes })) return;
+      console.error(`[autostop] no meeting window and nobody talking for ${minutes} min — stopping "${meeting.title}"`);
+      stopRecording().catch((e) => console.error("[autostop]", e.message));
+    }, 30e3);
     watcher.on("frame", (frame) => broadcast({ type: "watcherFrame", frame }));
     watcher.start();
   }
@@ -179,6 +193,8 @@ async function stopRecording() {
   recorder = null;
   activeMeeting = null;
   broadcast({ type: "status", recording: false, meeting: null, finalizing: meeting.id });
+  clearInterval(autoStopTimer);
+  autoStopTimer = null;
   if (watcher) {
     try {
       await watcher.stop(); // writes vision.json before diarization fuses it

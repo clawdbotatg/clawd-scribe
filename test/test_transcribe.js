@@ -4,7 +4,7 @@ const assert = require("assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { transcribeChunk, vocabularyFor, sttInstalled } = require("../server/transcribe");
+const { transcribeChunk, vocabularyFor, sttInstalled, stripGlossaryEcho } = require("../server/transcribe");
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "scribe-stt-"));
 function stub(name, script) {
@@ -46,6 +46,14 @@ const base = { whisperBin: WHISPER, whisperModel: "w.bin", whisperThreads: 1 };
   assert.match(fs.readFileSync(ARGS, "utf8"), /--vocabulary ECDSA,Bo Chen/);
   await transcribeChunk(pcm, cfg);
   assert.doesNotMatch(fs.readFileSync(ARGS, "utf8"), /--vocabulary/);
+
+  // the engine reciting its glossary on silence is cut; real speech that
+  // happens to use a few terms is kept
+  const g = ["ECDSA", "Bo Chen", "clear signing", "Zama", "Devcon"];
+  assert.strictEqual(stripGlossaryEcho("ECDSA Bo Chen clear signing Zama Devcon", g), "");
+  assert.strictEqual(stripGlossaryEcho("Right. ECDSA, Bo Chen, clear signing, Zama.\nNext item.", g), "Right. Next item.");
+  assert.strictEqual(stripGlossaryEcho("Bo Chen showed clear signing with ECDSA at Devcon.", g), "Bo Chen showed clear signing with ECDSA at Devcon.");
+  assert.strictEqual(stripGlossaryEcho("ECDSA Zama Devcon", g), "ECDSA Zama Devcon");
 
   // new engine fails -> whisper takes the chunk
   assert.strictEqual(await transcribeChunk(pcm, { ...base, stt: { bin: STT_BAD, model: MODEL } }), "whisper text");
