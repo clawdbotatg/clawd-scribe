@@ -266,11 +266,14 @@ function sourceOf(tab, jitsiHosts = []) {
   return null;
 }
 
+// `addOnly`: only messages we lack are taken — for a read poorer than the one
+// that filled the list (the DOM's text would undo a link the state read
+// spelled out).
 // Add what's new; never drop. A message that changed (an edit, a reaction, a
 // sender or exact send time learned later) is updated in place. → true if
 // changed.
 const EXTRA = ["replyTo", "edited", "files", "reactions"];
-function mergeChat(existing, incoming, { rich = false } = {}) {
+function mergeChat(existing, incoming, { rich = false, addOnly = false } = {}) {
   const byId = new Map(existing.map((m) => [m.id, m]));
   let changed = false;
   for (const m of incoming) {
@@ -281,6 +284,7 @@ function mergeChat(existing, incoming, { rich = false } = {}) {
       changed = true;
       continue;
     }
+    if (addOnly) continue; // a poorer read (the rows on screen after the state read): ours stands
     if (old.text !== m.text || (!old.sender && m.sender)) {
       old.text = m.text;
       if (m.sender) old.sender = m.sender;
@@ -368,6 +372,7 @@ class ChatWatcher extends EventEmitter {
     this.busy = null;
     this.lastError = null;
     this.readState = {}; // what readChat learned about this browser
+    this.everRich = false; // a state read (threads, reactions) has filled the list
   }
 
   start() {
@@ -413,7 +418,13 @@ class ChatWatcher extends EventEmitter {
     }
     if (!got.length) return;
     const before = this.messages.length;
-    if (!mergeChat(this.messages, got, { rich: this.readState.rich })) return;
+    const rich = !!this.readState.rich;
+    if (rich) this.everRich = true;
+    if (!mergeChat(this.messages, got, { rich, addOnly: this.everRich && !rich })) return;
+    // someone else may write chat.json too (server/chat.js run by hand next
+    // to the daemon): what they saw and we didn't stays
+    const have = new Set(this.messages.map((m) => m.id));
+    mergeChat(this.messages, this.store.getChat(this.meeting.id).filter((m) => !have.has(m.id)));
     this.store.saveChat(this.meeting.id, this.messages);
     if (!before) this.emit("log", `found the ${SOURCES[this.source].name} chat (${this.messages.length} messages)`);
     this.emit("chat", this.messages);

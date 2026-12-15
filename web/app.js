@@ -304,6 +304,24 @@ function chatLine({ m, depth }) {
   return `${depth ? "    ↳ " : ""}[${m.time || "?"}] ${m.sender || "Someone"}${orphan}: ${m.text}${m.edited ? " (edited)" : ""}${rx ? `  [${rx}]` : ""}`;
 }
 
+// Take a chat list from the daemon (a push or a fetch) into the page. A list
+// holding every message we show replaces ours. One that lacks some came from a
+// reader that knows less: ours stay as they are and only its new messages are
+// added. → true if it was such a poorer list.
+function takeChat(incoming) {
+  const cur = state.current.chat || [];
+  const got = new Set(incoming.map((m) => m.id));
+  if (cur.every((m) => got.has(m.id))) {
+    state.current.chat = incoming;
+    return false;
+  }
+  const have = new Set(cur.map((m) => m.id));
+  const all = cur.concat(incoming.filter((m) => !have.has(m.id)));
+  if (all.every((m) => m.at)) all.sort((a, b) => a.at.localeCompare(b.at));
+  state.current.chat = all;
+  return true;
+}
+
 // The call's chat (read from the call's tab by the daemon). Read-only. Rows
 // are added and moved into place, never rebuilt, so a new message can't reset
 // the scroll position or a text selection; only a reader already at the
@@ -351,14 +369,17 @@ function renderChat() {
       row.append(o);
     }
     // text with links made clickable
-    for (const part of m.text.split(/(https?:\/\/[^\s)]+)/)) {
+    for (const part of m.text.split(/(https?:\/\/[^\s]+)/)) {
       if (/^https?:\/\//.test(part)) {
+        // a ")" that closes nothing inside the link belongs to the sentence
+        let url = part;
+        while (url.endsWith(")") && url.split(")").length > url.split("(").length) url = url.slice(0, -1);
         const a = document.createElement("a");
-        a.href = part;
+        a.href = url;
         a.target = "_blank";
         a.rel = "noopener";
-        a.textContent = part;
-        row.append(a);
+        a.textContent = url;
+        row.append(a, part.slice(url.length));
       } else if (part) row.append(part);
     }
     if (m.edited) {
@@ -896,20 +917,20 @@ function handleWS(msg) {
       break;
     case "chat":
       if (state.current && state.current.meta.id === msg.meetingId) {
-        // A push never takes messages away: a second reader (server/chat.js
-        // run by hand next to an older daemon) may hold more than the pusher
-        // does. Fewer than we show → ask the disk, which has them all.
-        if (msg.messages.length >= (state.current.chat || []).length) {
-          state.current.chat = msg.messages;
-          renderChat();
-          break;
-        }
+        const poorer = takeChat(msg.messages);
+        renderChat();
+        // The pusher knew less than we show (an older daemon next to a
+        // hand-run server/chat.js): the disk has it all. Also look now and
+        // then regardless, for a page that loaded mid-write.
+        const now = Date.now();
+        if (!poorer && now - (state.chatFetchedAt || 0) < 30000) break;
         clearTimeout(state.chatRefetch);
         state.chatRefetch = setTimeout(async () => {
           try {
+            state.chatFetchedAt = Date.now();
             const m = await api("GET", "meetings/" + msg.meetingId);
-            if (state.current && state.current.meta.id === m.meta.id && (m.chat || []).length >= (state.current.chat || []).length) {
-              state.current.chat = m.chat;
+            if (state.current && state.current.meta.id === m.meta.id) {
+              takeChat(m.chat || []);
               renderChat();
             }
           } catch {}

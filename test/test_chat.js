@@ -226,6 +226,11 @@ const none = parseZoomState({ messages: [zr("9-ROOT", "Ann Lee", "what does it c
 assert.strictEqual(mergeChat(up, none), false);
 assert.strictEqual(mergeChat(up, none, { rich: true }), true);
 assert.strictEqual(up[0].reactions, undefined);
+// a poorer read after the state read adds what's new and changes nothing else
+const link = parseZoomState({ messages: [zr("9-LINK", "Ann Lee", "numbers are here", { rtb: [{ type: 4096, start: 12, end: 16, url: "https://docs.example.org/n" }] })] });
+const dom = [{ id: "9-LINK", sender: "Ann Lee", time: "9:05 AM", at: null, text: "numbers are here" }, { id: "2-NEW", sender: "Bo", time: "9:09 AM", at: "2026-12-09T17:09:00.000Z", text: "new" }];
+assert.strictEqual(mergeChat(link, dom, { addOnly: true }), true);
+assert.deepStrictEqual(link.map((m) => m.text), ["numbers are here (https://docs.example.org/n)", "new"]);
 console.log("ok: merge upgrades DOM-read messages and follows reactions");
 
 (async () => {
@@ -247,6 +252,25 @@ console.log("ok: merge upgrades DOM-read messages and follows reactions");
   asked = [];
   await readChat(async (name) => (asked.push(name), name === "zoom_chat" ? null : { items: [] }), 4, "zoom", st.x = {});
   assert.deepStrictEqual(asked, ["zoom_chat", "select"]);
+  // a watcher that had the state read keeps its text through a DOM fallback,
+  // and keeps what another writer put in chat.json
+  const zm2 = store.createMeeting("Zoom call");
+  let stateOn = true;
+  const zcmd = async (name) => {
+    if (name === "tabs") return { tabs: [{ tab_id: 4, url: "https://app.zoom.us/wc/123/join", title: "Zoom" }] };
+    if (name === "zoom_chat") return stateOn ? zstate : null;
+    return { items: [z(ROW, "numbers are here", "chat-message-content-1", "Ann Lee to Everyone, 9:05 AM, numbers are here"), z(TXT, "numbers are here", "9-LINK"), z(ROW, "late", "chat-message-content-2", "Ann Lee to Everyone, 9:05 AM, late"), z(TXT, "late", "1-LATE")] };
+  };
+  const zw = new ChatWatcher(zm2, { chat: { pollSec: 5 } }, store, { cmd: zcmd });
+  await zw.poll();
+  store.saveChat(zm2.id, [{ id: "0-THEIRS", sender: "Di", time: "9:01 AM", at: "2026-12-09T17:01:00.000Z", text: "seen by the other reader only" }]);
+  stateOn = false;
+  await zw.poll();
+  const saved = store.getChat(zm2.id);
+  assert.strictEqual(saved.length, 10);
+  assert.strictEqual(saved.find((m) => m.id === "9-LINK").text, "numbers are here (https://docs.example.org/n)");
+  assert.ok(saved.find((m) => m.id === "1-LATE") && saved.find((m) => m.id === "0-THEIRS"));
+  console.log("ok: a DOM fallback after the state read only adds; another writer's messages stay");
   console.log("ok: Zoom reads the page state, falling back to the rows on screen");
 })().catch((e) => {
   console.error(e);

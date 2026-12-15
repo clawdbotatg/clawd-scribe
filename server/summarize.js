@@ -24,7 +24,8 @@ Rules:
 - The meeting's text chat may be included — what people typed during the call
   (links, questions, side comments), with the sender's real name. Treat it as part
   of what happened: fold relevant points and links into the notes. An indented
-  "↳" line is a reply to the message above it; emoji in [brackets] after a
+  "↳" line is a reply to the nearest unindented message above it (several
+  ↳ lines in a row all answer that same message, not each other); emoji in [brackets] after a
   message are reactions (👍×6 = six people agreed) — a sign of what the room
   cared about, not content to quote.
 - Do not invent content that is not supported by the transcript, chat or notes.
