@@ -271,9 +271,43 @@ function renderSpeakers() {
   }
 }
 
-// The call's chat (read from the Meet tab by the daemon). Read-only. Rows are
-// added, never rebuilt, so a new message can't reset the scroll position or a
-// text selection; only a reader already at the bottom is followed down.
+// Threads together: each message that isn't a reply, in order, followed by
+// its replies (the daemon's `threaded`, server/chat.js). → [{ m, depth }]
+function threadedChat(list) {
+  const ids = new Set(list.map((m) => m.id));
+  const kids = new Map();
+  for (const m of list) {
+    if (!m.replyTo || !ids.has(m.replyTo)) continue;
+    if (!kids.has(m.replyTo)) kids.set(m.replyTo, []);
+    kids.get(m.replyTo).push(m);
+  }
+  const out = [];
+  const done = new Set();
+  const put = (m, depth) => {
+    if (done.has(m.id)) return;
+    done.add(m.id);
+    out.push({ m, depth });
+    for (const k of kids.get(m.id) || []) put(k, Math.min(depth + 1, 1));
+  };
+  for (const m of list) if (!m.replyTo || !ids.has(m.replyTo)) put(m, 0);
+  for (const m of list) put(m, 0);
+  return out;
+}
+
+function chatReactions(m) {
+  return (m.reactions || []).map((r) => (r.count > 1 ? `${r.emoji}×${r.count}` : r.emoji)).join(" ");
+}
+
+function chatLine({ m, depth }) {
+  const rx = chatReactions(m);
+  const orphan = m.replyTo && !depth ? " (in reply to an earlier message)" : "";
+  return `${depth ? "    ↳ " : ""}[${m.time || "?"}] ${m.sender || "Someone"}${orphan}: ${m.text}${m.edited ? " (edited)" : ""}${rx ? `  [${rx}]` : ""}`;
+}
+
+// The call's chat (read from the call's tab by the daemon). Read-only. Rows
+// are added and moved into place, never rebuilt, so a new message can't reset
+// the scroll position or a text selection; only a reader already at the
+// bottom is followed down. Replies sit indented under the message they answer.
 function renderChat() {
   const el = $("chat");
   const list = (state.current && state.current.chat) || [];
@@ -287,18 +321,21 @@ function renderChat() {
   const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
   const rows = new Map([...el.children].map((n) => [n.dataset.id, n]));
   let added = false;
-  for (const m of list) {
+  let at = el.firstChild; // where the next row belongs
+  for (const { m, depth } of threadedChat(list)) {
     let row = rows.get(m.id);
     if (!row) {
       row = document.createElement("div");
-      row.className = "chat-msg";
       row.dataset.id = m.id;
-      el.appendChild(row);
       added = true;
     }
-    if (row.dataset.text === m.text && row.dataset.who === m.sender) continue;
-    row.dataset.text = m.text;
-    row.dataset.who = m.sender;
+    if (row === at) at = at.nextSibling;
+    else el.insertBefore(row, at);
+    const orphan = !!m.replyTo && !depth;
+    const sig = JSON.stringify([m.text, m.sender, depth, orphan, !!m.edited, m.reactions || [], m.at || m.time]);
+    if (row.dataset.sig === sig) continue;
+    row.dataset.sig = sig;
+    row.className = depth ? "chat-msg reply" : "chat-msg";
     row.textContent = "";
     const ts = document.createElement("span");
     ts.className = "ts";
@@ -307,8 +344,14 @@ function renderChat() {
     who.className = "who";
     who.textContent = m.sender || "Someone";
     row.append(ts, who);
+    if (orphan) {
+      const o = document.createElement("span");
+      o.className = "note";
+      o.textContent = "↳ reply to an earlier message ";
+      row.append(o);
+    }
     // text with links made clickable
-    for (const part of m.text.split(/(https?:\/\/[^\s]+)/)) {
+    for (const part of m.text.split(/(https?:\/\/[^\s)]+)/)) {
       if (/^https?:\/\//.test(part)) {
         const a = document.createElement("a");
         a.href = part;
@@ -317,6 +360,19 @@ function renderChat() {
         a.textContent = part;
         row.append(a);
       } else if (part) row.append(part);
+    }
+    if (m.edited) {
+      const e = document.createElement("span");
+      e.className = "note";
+      e.textContent = " (edited)";
+      row.append(e);
+    }
+    for (const r of m.reactions || []) {
+      const chip = document.createElement("span");
+      chip.className = "rx";
+      chip.textContent = r.count > 1 ? `${r.emoji} ${r.count}` : r.emoji;
+      if ((r.by || []).length) chip.title = r.by.join(", ");
+      row.append(chip);
     }
   }
   if (added && atBottom) el.scrollTop = el.scrollHeight;
@@ -573,7 +629,7 @@ $("copyBtn").onclick = async () => {
   }
   if (m.chat && m.chat.length) {
     lines.push("", "## Chat");
-    for (const c of m.chat) lines.push(`[${c.time || "?"}] ${c.sender || "Someone"}: ${c.text}`);
+    for (const c of threadedChat(m.chat)) lines.push(chatLine(c));
   }
   if (m.notes && m.notes.trim()) lines.push("", "## My notes", m.notes.trim());
   if (m.summary && m.summary.trim()) lines.push("", "## Generated notes", m.summary.trim());

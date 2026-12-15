@@ -3,7 +3,7 @@
 //   transcript.json array of { t, text } segments (t = seconds from start)
 //   notes.md        user's raw notes typed during/after the meeting
 //   summary.md      LLM-generated notes
-//   chat.json       the call's chat, read from the Meet tab (server/chat.js)
+//   chat.json       the call's chat, read from the call's browser tab (server/chat.js)
 //   audio.wav       full meeting audio (16k mono s16le), if keepAudio is on
 const fs = require("fs");
 const path = require("path");

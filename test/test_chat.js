@@ -161,6 +161,93 @@ console.log("ok: Zoom web chat parses (sender, direct messages, notices skipped)
 
 assert.strictEqual(chatText(have.slice(0, 1)), "[9:05 AM] Dana Reyes: https://notes.example.org/x");
 
+// --- Zoom, from the page's own state (the extension's zoom_chat) ---
+const { parseZoomState, threaded, readChat } = require("../server/chat");
+const T0 = Date.UTC(2026, 11, 9, 17, 5, 12, 345);
+const zr = (id, sender, text, extra = {}) => ({
+  id, cat: null, t: T0 + (extra.dt || 0) * 1000, time: "9:05 AM", sender, me: false, receiver: "Everyone", receiverMe: false,
+  text, edited: false, file: false, files: [], mainId: "", replies: 0, rtb: [], reactions: [], ...extra,
+});
+const zstate = {
+  total: 8,
+  messages: [
+    { id: "msgId-placeholder", cat: -4, t: 0, text: "Messages addressed to…" },
+    { id: "n-1", cat: -1, t: 0, text: "Ann Lee joined as a guest" },
+    zr("9-ROOT", "Ann Lee", "what does it cost?", { replies: 2, reactions: [{ emoji: "👍", count: 2, by: ["Bo", "Cy"] }, { emoji: "🎉", count: 1, by: ["Di"] }] }),
+    zr("8-OTHER", "Bo", "unrelated", { dt: 5 }),
+    zr("7-R1", "Cy", "about 200k", { dt: 9, mainId: "9-ROOT", edited: true }),
+    zr("9-LINK", "Ann Lee", "numbers are here", { dt: 12, rtb: [{ type: 4096, start: 12, end: 16, url: "https://docs.example.org/n" }] }),
+    zr("6-R2", "Di", "thanks", { dt: 20, mainId: "9-ROOT" }),
+    zr("5-OLD", "Ed", "replying to something from before", { dt: 25, mainId: "1-BEFORE-WE-JOINED" }),
+    zr("4-DM", "Sam Okoye", "psst", { dt: 30, me: true, receiver: "Bo" }),
+    zr("3-FILE", "Bo", "", { dt: 40, file: true, files: [{ name: "deck.pdf", size: 1200 }] }),
+  ],
+};
+const zs = parseZoomState(zstate);
+assert.deepStrictEqual(zs.map((m) => [m.id, m.sender, m.text]), [
+  ["9-ROOT", "Ann Lee", "what does it cost?"],
+  ["8-OTHER", "Bo", "unrelated"],
+  ["7-R1", "Cy", "about 200k"],
+  ["9-LINK", "Ann Lee", "numbers are here (https://docs.example.org/n)"],
+  ["6-R2", "Di", "thanks"],
+  ["5-OLD", "Ed", "replying to something from before"],
+  ["4-DM", "Me → Bo", "psst"],
+  ["3-FILE", "Bo", "[file: deck.pdf]"],
+]);
+assert.strictEqual(zs[0].at, new Date(T0).toISOString()); // the exact send time, not the minute
+assert.deepStrictEqual(zs[0].reactions, [{ emoji: "👍", count: 2, by: ["Bo", "Cy"] }, { emoji: "🎉", count: 1, by: ["Di"] }]);
+assert.deepStrictEqual([zs[2].replyTo, zs[2].edited, zs[1].replyTo, zs[1].edited], ["9-ROOT", true, undefined, undefined]);
+assert.deepStrictEqual(threaded(zs).map(({ m, depth }) => [m.id, depth]), [
+  ["9-ROOT", 0], ["7-R1", 1], ["6-R2", 1], ["8-OTHER", 0], ["9-LINK", 0], ["5-OLD", 0], ["4-DM", 0], ["3-FILE", 0],
+]);
+assert.deepStrictEqual(chatText(zs).split("\n").slice(0, 3), [
+  "[9:05 AM] Ann Lee: what does it cost?  [👍×2 🎉]",
+  "    ↳ [9:05 AM] Cy: about 200k (edited)",
+  "    ↳ [9:05 AM] Di: thanks",
+]);
+assert.ok(chatText(zs).includes("[9:05 AM] Ed (in reply to an earlier message): replying"));
+console.log("ok: Zoom state parses (notices skipped, threads, reactions, edits, links, files, direct messages)");
+
+// what the DOM read saved earlier is upgraded in place, and a later DOM read
+// (no thread/reaction knowledge) takes nothing away
+const up = [{ id: "9-ROOT", sender: "Ann Lee", time: "9:05 AM", at: "2026-12-09T17:05:00.000Z", text: "what does it cost?" }];
+assert.strictEqual(mergeChat(up, zs), true);
+assert.strictEqual(up.length, 8);
+assert.strictEqual(up[0].at, new Date(T0).toISOString());
+assert.strictEqual(up[0].reactions.length, 2);
+assert.strictEqual(mergeChat(up, zs), false);
+assert.strictEqual(mergeChat(up, [{ id: "9-ROOT", sender: "Ann Lee", time: "9:05 AM", at: "2026-12-09T17:05:00.000Z", text: "what does it cost?" }]), false);
+assert.strictEqual(up[0].reactions.length, 2);
+const more = parseZoomState({ messages: [zr("9-ROOT", "Ann Lee", "what does it cost?", { reactions: [{ emoji: "👍", count: 3, by: ["Bo", "Cy", "Ed"] }] })] });
+assert.strictEqual(mergeChat(up, more), true);
+assert.deepStrictEqual(up[0].reactions.map((r) => r.count), [3]);
+console.log("ok: merge upgrades DOM-read messages and follows reactions");
+
+(async () => {
+  // state first; an extension without zoom_chat falls back to the DOM, once
+  let asked = [];
+  let r = await readChat(async (name) => (asked.push(name), name === "zoom_chat" ? zstate : { items: [] }), 4, "zoom", {});
+  assert.deepStrictEqual([asked, r.length], [["zoom_chat"], 8]);
+  asked = [];
+  const old = async (name) => {
+    asked.push(name);
+    if (name === "zoom_chat") throw new Error('browser: unknown command "zoom_chat"');
+    return { items: zoom };
+  };
+  const st = {};
+  r = await readChat(old, 4, "zoom", st);
+  r = await readChat(old, 4, "zoom", st);
+  assert.deepStrictEqual([asked, r.length], [["zoom_chat", "select", "select"], 4]);
+  // the tab isn't showing a call (yet): no state → the DOM read, and ask again next time
+  asked = [];
+  await readChat(async (name) => (asked.push(name), name === "zoom_chat" ? null : { items: [] }), 4, "zoom", st.x = {});
+  assert.deepStrictEqual(asked, ["zoom_chat", "select"]);
+  console.log("ok: Zoom reads the page state, falling back to the rows on screen");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+
 (async () => {
   const meeting = store.createMeeting("Team sync");
   let items = page;

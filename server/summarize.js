@@ -23,7 +23,10 @@ Rules:
   from the description were discussed.
 - The meeting's text chat may be included — what people typed during the call
   (links, questions, side comments), with the sender's real name. Treat it as part
-  of what happened: fold relevant points and links into the notes.
+  of what happened: fold relevant points and links into the notes. An indented
+  "↳" line is a reply to the message above it; emoji in [brackets] after a
+  message are reactions (👍×6 = six people agreed) — a sign of what the room
+  cared about, not content to quote.
 - Do not invent content that is not supported by the transcript, chat or notes.
 - The transcript may contain recognition errors; silently correct obvious ones.
 - Output only the Markdown notes, no preamble.`;

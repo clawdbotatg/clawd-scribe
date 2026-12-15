@@ -12,6 +12,7 @@
 // stdout is protocol-only; all logging goes to stderr.
 const path = require("path");
 const store = require(path.join(__dirname, "..", "server", "store.js"));
+const { chatText } = require(path.join(__dirname, "..", "server", "chat.js"));
 
 const SERVER_INFO = { name: "clawd-scribe", version: "0.1.0" };
 const TRANSCRIPT_CHAR_BUDGET = 24000; // per get_transcript call; pages via `offset`
@@ -176,7 +177,7 @@ const HANDLERS = {
     out.push("## My notes (typed during the call)", m.notes.trim() || "(none)", "");
     if ((m.chat || []).length) {
       out.push("## Meeting chat (typed by participants during the call)");
-      for (const c of m.chat) out.push(`[${c.time || "?"}] ${c.sender || "Someone"}: ${c.text}`);
+      out.push(chatText(m.chat)); // threads indented, reactions in [brackets]
       out.push("");
     }
     out.push("## Generated summary", m.summary.trim() || "(none — summary was never generated)", "");

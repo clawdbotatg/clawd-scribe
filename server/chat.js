@@ -9,7 +9,12 @@
 //
 // Jitsi (meet.jit.si or self-hosted) is read the same way from its chat
 // panel; see parseJitsi. Zoom's web client (a call joined in the browser,
-// not the Zoom app) too; see parseZoom.
+// not the Zoom app) is read from the page's own state instead (the
+// extension's `zoom_chat`, as read-only and banner-free as `select`): its
+// chat list is virtualized, so the DOM only ever holds the dozen rows on
+// screen. That read also carries threads, reactions, edits, links and files;
+// see parseZoomState. parseZoom (the DOM) is the fallback for an older
+// extension.
 //
 // Meet deletes the chat when the call ends ("Continuous chat is turned off"),
 // and a Jitsi room's chat goes with the tab, so this polls during the recording and only ever ADDS: a message seen once
@@ -194,6 +199,51 @@ function parseZoom(items, now = new Date()) {
   return out;
 }
 
+// Zoom's own state (the extension's `zoom_chat`) → messages. Beyond the DOM
+// read: every message of the call, not just the rows on screen, with the
+// exact send time, and
+//   replyTo    the id of the message this one answers (a thread)
+//   reactions  [{ emoji, count, by: [names] }]
+//   edited     true once the sender changed it
+//   files      [{ name, size }] for attachments
+// A link whose address isn't in the text itself gets it appended.
+const Z_LINK = 4096; // rich-text item: a hyperlink, address in `url`
+function parseZoomState(state) {
+  const out = [];
+  const seen = new Set();
+  for (const r of (state && state.messages) || []) {
+    // Zoom's own notices (joins, "sent before you joined") carry a category
+    if (!r || !r.id || r.cat != null || seen.has(r.id)) continue;
+    seen.add(r.id);
+    let text = String(r.text || "").replace(/\u202f/g, " ").trim();
+    for (const it of r.rtb || []) {
+      if (it.type === Z_LINK && /^https?:\/\//.test(it.url || "") && !text.includes(it.url)) text += ` (${it.url})`;
+    }
+    const files = (r.files || []).filter((f) => f && f.name).map((f) => ({ name: f.name, size: f.size || 0 }));
+    if (!text && files.length) text = files.map((f) => `[file: ${f.name}]`).join(" ");
+    if (!text) continue;
+    const sender = r.me ? "Me" : r.sender || "";
+    const to = !r.receiver || /^(everyone|meeting group chat)/i.test(r.receiver) ? "" : r.receiverMe ? "Me" : r.receiver;
+    const d = r.t ? new Date(r.t) : null;
+    const m = {
+      id: r.id,
+      sender: to ? `${sender} → ${to}` : sender,
+      time: r.time || (d ? d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" }) : ""),
+      at: d ? d.toISOString() : null,
+      text,
+    };
+    if (r.mainId && r.mainId !== r.id) m.replyTo = r.mainId;
+    if (r.edited) m.edited = true;
+    if (files.length) m.files = files;
+    const reactions = (r.reactions || [])
+      .filter((x) => x && x.emoji && x.count > 0)
+      .map((x) => ({ emoji: x.emoji, count: x.count, by: x.by || [] }));
+    if (reactions.length) m.reactions = reactions;
+    out.push(m);
+  }
+  return out;
+}
+
 const SOURCES = {
   meet: { name: "Meet", selector: SELECTOR, attrs: ["data-message-id"], parse: parseItems },
   jitsi: { name: "Jitsi", selector: JITSI_SELECTOR, attrs: ["id", "class"], parse: parseJitsi },
@@ -216,8 +266,10 @@ function sourceOf(tab, jitsiHosts = []) {
   return null;
 }
 
-// Add what's new; never drop. A message whose text changed (an edit) or that
-// was first seen without its sender is updated in place. → true if changed.
+// Add what's new; never drop. A message that changed (an edit, a reaction, a
+// sender or exact send time learned later) is updated in place. → true if
+// changed.
+const EXTRA = ["replyTo", "edited", "files", "reactions"];
 function mergeChat(existing, incoming) {
   const byId = new Map(existing.map((m) => [m.id, m]));
   let changed = false;
@@ -227,10 +279,24 @@ function mergeChat(existing, incoming) {
       existing.push(m);
       byId.set(m.id, m);
       changed = true;
-    } else if (old.text !== m.text || (!old.sender && m.sender)) {
+      continue;
+    }
+    if (old.text !== m.text || (!old.sender && m.sender)) {
       old.text = m.text;
       if (m.sender) old.sender = m.sender;
       if (m.time) old.time = m.time;
+      changed = true;
+    }
+    // a clock time ("9:05 AM" → :00) gives way to the real send time
+    if (m.at && m.at !== old.at && (!old.at || /:00\.000Z$/.test(old.at))) {
+      old.at = m.at;
+      changed = true;
+    }
+    for (const k of EXTRA) {
+      // only a read that knows about these fields may change them: the DOM
+      // fallback must not wipe what the state read found
+      if (m[k] === undefined || JSON.stringify(m[k]) === JSON.stringify(old[k])) continue;
+      old[k] = m[k];
       changed = true;
     }
   }
@@ -256,8 +322,21 @@ function pickTab(tabs, title, jitsiHosts = []) {
   );
 }
 
-async function readChat(cmd, tabId, source = "meet") {
+async function readChat(cmd, tabId, source = "meet", state = {}) {
   const src = SOURCES[source];
+  // Zoom: the whole chat from the page's state (clawd-browser extension ≥
+  // 0.9.4). An extension without the command answers with an error — then,
+  // and when the state can't be found, the rows on screen are better than
+  // nothing.
+  if (source === "zoom" && !state.noZoomState) {
+    try {
+      const r = await cmd("zoom_chat", { tab_id: tabId }, 6000);
+      if (r && Array.isArray(r.messages)) return parseZoomState(r);
+    } catch (e) {
+      if (!/unknown command|unknown cmd|not supported/i.test(e.message || "")) throw e;
+      state.noZoomState = true; // an older extension: don't ask again
+    }
+  }
   const args = { tab_id: tabId, selector: src.selector, attrs: src.attrs, max: 5000 };
   if (src.frames) args.frames = true; // needs clawd-browser extension ≥ 0.9.3
   const r = await cmd("select", args, 6000);
@@ -279,6 +358,7 @@ class ChatWatcher extends EventEmitter {
     this.timer = null;
     this.busy = null;
     this.lastError = null;
+    this.readState = {}; // what readChat learned about this browser
   }
 
   start() {
@@ -317,7 +397,7 @@ class ChatWatcher extends EventEmitter {
       this.tabId = tab.tab_id;
       this.source = sourceOf(tab, this.jitsiHosts);
     }
-    const got = await readChat(this.cmd, this.tabId, this.source);
+    const got = await readChat(this.cmd, this.tabId, this.source, this.readState);
     if (this.lastError) {
       this.lastError = null;
       this.emit("log", "reading again");
@@ -338,14 +418,48 @@ class ChatWatcher extends EventEmitter {
   }
 }
 
-// Chat as prompt/plain text: "[9:05 AM] Name: text".
+// Threads together: each message that isn't a reply, in order, followed by
+// its replies. A reply whose parent we never saw (sent before we joined)
+// stays where its time puts it. → [{ m, depth }]
+function threaded(messages) {
+  const list = messages || [];
+  const ids = new Set(list.map((m) => m.id));
+  const kids = new Map();
+  for (const m of list) {
+    if (!m.replyTo || !ids.has(m.replyTo)) continue;
+    if (!kids.has(m.replyTo)) kids.set(m.replyTo, []);
+    kids.get(m.replyTo).push(m);
+  }
+  const out = [];
+  const done = new Set();
+  const put = (m, depth) => {
+    if (done.has(m.id)) return;
+    done.add(m.id);
+    out.push({ m, depth });
+    for (const k of kids.get(m.id) || []) put(k, Math.min(depth + 1, 1));
+  };
+  for (const m of list) if (!m.replyTo || !ids.has(m.replyTo)) put(m, 0);
+  for (const m of list) put(m, 0); // a reply loop, if Zoom ever made one
+  return out;
+}
+
+function reactionText(m) {
+  return (m.reactions || []).map((r) => (r.count > 1 ? `${r.emoji}×${r.count}` : r.emoji)).join(" ");
+}
+
+// Chat as prompt/plain text: "[9:05 AM] Name: text", replies indented under
+// the message they answer, reactions (what the room agreed with) at the end.
 function chatText(messages) {
-  return (messages || [])
-    .map((m) => `[${m.time || "?"}] ${m.sender || "Someone"}: ${m.text}`)
+  return threaded(messages)
+    .map(({ m, depth }) => {
+      const rx = reactionText(m);
+      const orphan = m.replyTo && !depth ? " (in reply to an earlier message)" : "";
+      return `${depth ? "    ↳ " : ""}[${m.time || "?"}] ${m.sender || "Someone"}${orphan}: ${m.text}${m.edited ? " (edited)" : ""}${rx ? `  [${rx}]` : ""}`;
+    })
     .join("\n");
 }
 
-module.exports = { ChatWatcher, parseItems, parseJitsi, parseZoom, sourceOf, clockToIso, readChat, mergeChat, pickTab, sentAt, chatText, SELECTOR, JITSI_SELECTOR, ZOOM_SELECTOR, MEET_CALL };
+module.exports = { ChatWatcher, parseItems, parseJitsi, parseZoom, parseZoomState, threaded, reactionText, sourceOf, clockToIso, readChat, mergeChat, pickTab, sentAt, chatText, SELECTOR, JITSI_SELECTOR, ZOOM_SELECTOR, MEET_CALL };
 
 // CLI: node server/chat.js <meetingId> — capture into an existing meeting
 // from outside the daemon (e.g. a daemon started before this feature existed
@@ -362,6 +476,15 @@ if (require.main === module) {
   w.on("log", (m) => console.error("[chat]", m));
   w.on("chat", (list) => console.error("[chat]", list.length, "messages"));
   w.start();
+  // The daemon's own watcher writes chat.json too, from its own (possibly
+  // poorer) list: fold whatever it wrote back in and put ours back.
+  const guard = () => {
+    const disk = store.getChat(id);
+    const before = JSON.stringify(disk);
+    mergeChat(w.messages, disk);
+    if (JSON.stringify(w.messages) !== before) store.saveChat(id, w.messages);
+  };
+  const guarding = setInterval(guard, 1000);
   const done = setInterval(async () => {
     let status = "gone";
     try {
@@ -370,6 +493,11 @@ if (require.main === module) {
     if (status === "recording") return;
     clearInterval(done);
     await w.stop();
-    process.exit(0);
+    // the daemon takes its own last look as it stops: outlast it
+    setTimeout(() => {
+      clearInterval(guarding);
+      guard();
+      process.exit(0);
+    }, 20000);
   }, 3000);
 }

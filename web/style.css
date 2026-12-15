@@ -274,6 +274,9 @@ button.record:hover { filter: brightness(1.1); }
 .chat-msg .ts { font-size: 11px; color: var(--accent); font-variant-numeric: tabular-nums; margin-right: 8px; }
 .chat-msg .who { font-size: 11px; font-weight: 700; margin-right: 6px; }
 .chat-msg a { color: var(--accent); }
+.chat-msg.reply { margin-left: 18px; padding-left: 9px; border-left: 2px solid var(--line, rgba(128,128,128,.35)); }
+.chat-msg .note { font-size: 11px; color: var(--dim); }
+.chat-msg .rx { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 9px; font-size: 11px; background: rgba(128,128,128,.18); white-space: nowrap; }
 
 #generateBtn { font-size: 12px; padding: 4px 12px; }
 #summary { flex: 1; }
