@@ -899,10 +899,10 @@ function handleWS(msg) {
         // A push never takes messages away: a second reader (server/chat.js
         // run by hand next to an older daemon) may hold more than the pusher
         // does. Fewer than we show → ask the disk, which has them all.
-        const have = (state.current.chat || []).length;
-        if (msg.messages.length >= have) {
+        if (msg.messages.length >= (state.current.chat || []).length) {
           state.current.chat = msg.messages;
           renderChat();
+          break;
         }
         clearTimeout(state.chatRefetch);
         state.chatRefetch = setTimeout(async () => {

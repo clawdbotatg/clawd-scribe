@@ -270,7 +270,7 @@ function sourceOf(tab, jitsiHosts = []) {
 // sender or exact send time learned later) is updated in place. → true if
 // changed.
 const EXTRA = ["replyTo", "edited", "files", "reactions"];
-function mergeChat(existing, incoming) {
+function mergeChat(existing, incoming, { rich = false } = {}) {
   const byId = new Map(existing.map((m) => [m.id, m]));
   let changed = false;
   for (const m of incoming) {
@@ -290,6 +290,11 @@ function mergeChat(existing, incoming) {
     // a clock time ("9:05 AM" → :00) gives way to the real send time
     if (m.at && m.at !== old.at && (!old.at || /:00\.000Z$/.test(old.at))) {
       old.at = m.at;
+      changed = true;
+    }
+    // a read that knows reactions (Zoom's state) and reports none: they were taken back
+    if (rich && old.reactions && m.reactions === undefined) {
+      delete old.reactions;
       changed = true;
     }
     for (const k of EXTRA) {
@@ -331,12 +336,16 @@ async function readChat(cmd, tabId, source = "meet", state = {}) {
   if (source === "zoom" && !state.noZoomState) {
     try {
       const r = await cmd("zoom_chat", { tab_id: tabId }, 6000);
-      if (r && Array.isArray(r.messages)) return parseZoomState(r);
+      if (r && Array.isArray(r.messages)) {
+        state.rich = true; // this read knows threads and reactions
+        return parseZoomState(r);
+      }
     } catch (e) {
       if (!/unknown command|unknown cmd|not supported/i.test(e.message || "")) throw e;
       state.noZoomState = true; // an older extension: don't ask again
     }
   }
+  state.rich = false;
   const args = { tab_id: tabId, selector: src.selector, attrs: src.attrs, max: 5000 };
   if (src.frames) args.frames = true; // needs clawd-browser extension ≥ 0.9.3
   const r = await cmd("select", args, 6000);
@@ -404,7 +413,7 @@ class ChatWatcher extends EventEmitter {
     }
     if (!got.length) return;
     const before = this.messages.length;
-    if (!mergeChat(this.messages, got)) return;
+    if (!mergeChat(this.messages, got, { rich: this.readState.rich })) return;
     this.store.saveChat(this.meeting.id, this.messages);
     if (!before) this.emit("log", `found the ${SOURCES[this.source].name} chat (${this.messages.length} messages)`);
     this.emit("chat", this.messages);
@@ -480,9 +489,9 @@ if (require.main === module) {
   // poorer) list: fold whatever it wrote back in and put ours back.
   const guard = () => {
     const disk = store.getChat(id);
-    const before = JSON.stringify(disk);
-    mergeChat(w.messages, disk);
-    if (JSON.stringify(w.messages) !== before) store.saveChat(id, w.messages);
+    const have = new Set(w.messages.map((m) => m.id));
+    mergeChat(w.messages, disk.filter((m) => !have.has(m.id))); // only what we lack: ours is the fuller read
+    if (JSON.stringify(w.messages) !== JSON.stringify(disk)) store.saveChat(id, w.messages);
   };
   const guarding = setInterval(guard, 1000);
   const done = setInterval(async () => {

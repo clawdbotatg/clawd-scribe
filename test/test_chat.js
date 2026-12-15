@@ -221,6 +221,11 @@ assert.strictEqual(up[0].reactions.length, 2);
 const more = parseZoomState({ messages: [zr("9-ROOT", "Ann Lee", "what does it cost?", { reactions: [{ emoji: "👍", count: 3, by: ["Bo", "Cy", "Ed"] }] })] });
 assert.strictEqual(mergeChat(up, more), true);
 assert.deepStrictEqual(up[0].reactions.map((r) => r.count), [3]);
+// the last reaction taken back: only a read that knows reactions clears them
+const none = parseZoomState({ messages: [zr("9-ROOT", "Ann Lee", "what does it cost?")] });
+assert.strictEqual(mergeChat(up, none), false);
+assert.strictEqual(mergeChat(up, none, { rich: true }), true);
+assert.strictEqual(up[0].reactions, undefined);
 console.log("ok: merge upgrades DOM-read messages and follows reactions");
 
 (async () => {
