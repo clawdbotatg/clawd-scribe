@@ -896,8 +896,24 @@ function handleWS(msg) {
       break;
     case "chat":
       if (state.current && state.current.meta.id === msg.meetingId) {
-        state.current.chat = msg.messages;
-        renderChat();
+        // A push never takes messages away: a second reader (server/chat.js
+        // run by hand next to an older daemon) may hold more than the pusher
+        // does. Fewer than we show → ask the disk, which has them all.
+        const have = (state.current.chat || []).length;
+        if (msg.messages.length >= have) {
+          state.current.chat = msg.messages;
+          renderChat();
+        }
+        clearTimeout(state.chatRefetch);
+        state.chatRefetch = setTimeout(async () => {
+          try {
+            const m = await api("GET", "meetings/" + msg.meetingId);
+            if (state.current && state.current.meta.id === m.meta.id && (m.chat || []).length >= (state.current.chat || []).length) {
+              state.current.chat = m.chat;
+              renderChat();
+            }
+          } catch {}
+        }, 1500);
       }
       break;
     case "notesStart":
