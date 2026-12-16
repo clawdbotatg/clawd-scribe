@@ -122,12 +122,17 @@ const DEFAULTS = {
     jitsiHosts: [], // self-hosted Jitsi hostnames whose tab title doesn't say "Jitsi Meet"
     pollSec: 5, // how often the call tab is read while recording
   },
+  // Stop a recording nobody stopped (server/autostop.js). Minutes; 0 = rule off.
+  autoStop: {
+    quietMin: 10, // far side quiet this long, at any point
+    overQuietMin: 3, // far side quiet this long once the call is running late:
+    overMin: 15, //   this long past the calendar event's end, or
+    longMin: 60, //   with no calendar event, this long into the recording
+    maxMin: 180, // no matter what
+  },
   watcher: {
     enabled: true, // watch the meeting window for names + active speaker
     patterns: ["meet", "zoom", "teams", "webex"],
-    // Stop a recording by itself this many minutes after the meeting window is
-    // gone and the other side has gone quiet. 0 = never.
-    autoStopMin: 10,
     // active-speaker tile border colors: Meet blues (classic + current
     // light-cornflower #a8c7fa frame), Zoom green. Sampled from a real
     // 2026-06 Meet call where the old blues matched zero pixels.
@@ -147,6 +152,12 @@ function migrate(cfg) {
   if (cfg.whisperModel && path.basename(cfg.whisperModel) === "ggml-small.en.bin" &&
       fs.existsSync(path.join(path.dirname(cfg.whisperModel), WHISPER_NAMES[0]))) {
     cfg.whisperModel = path.join(path.dirname(cfg.whisperModel), WHISPER_NAMES[0]);
+  }
+  // 2026-12-16: auto-stop no longer waits for the meeting window to go away
+  // and has its own section. An install that had turned it off stays off.
+  if (cfg.watcher && "autoStopMin" in cfg.watcher) {
+    if (cfg.watcher.autoStopMin === 0 && !cfg.autoStop) cfg.autoStop = { quietMin: 0, overQuietMin: 0, maxMin: 0 };
+    delete cfg.watcher.autoStopMin;
   }
   const cal = cfg.calendar;
   if (!cal) return;
@@ -180,6 +191,7 @@ function load() {
     },
     alerts: { ...DEFAULTS.alerts, ...(cfg.alerts || {}) },
     watcher: { ...DEFAULTS.watcher, ...(cfg.watcher || {}) },
+    autoStop: { ...DEFAULTS.autoStop, ...(cfg.autoStop || {}) },
     chat: { ...DEFAULTS.chat, ...(cfg.chat || {}) },
     https: { ...DEFAULTS.https, ...(cfg.https || {}) },
   };

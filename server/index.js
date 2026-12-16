@@ -41,7 +41,7 @@ let watcher = null; // active Watcher or null
 let watcherStatus = null; // last watcher status, so reloads can re-show the badge
 let chatWatcher = null; // active ChatWatcher (the call's Meet chat) or null
 let activeMeeting = null;
-let autoStop = { sawWindow: false, goneSince: 0, lastThemAt: 0 }; // see server/autostop.js
+let autoStop = { farSide: false, heardThem: false, lastThemAt: 0 }; // see server/autostop.js
 let autoStopTimer = null;
 let captureDead = null; // { since, reason, kind: "permission"|"display" } while capture is known broken
 let healTimer = null;
@@ -76,9 +76,11 @@ function startRecording(title, resumed = null, source = "mac") {
   activeMeeting = meeting;
   recorder = new Recorder(meeting, config, store, { source });
 
-  autoStop = { sawWindow: false, goneSince: 0, lastThemAt: Date.now() };
+  // a phone recording's far side is the whole room; a Mac one has a far side
+  // once a meeting window shows or system audio speaks
+  autoStop = { farSide: source === "phone", heardThem: false, lastThemAt: Date.now() };
   recorder.on("segment", (segment) => {
-    if (segment.who !== "me") autoStop.lastThemAt = Date.now();
+    if (segment.who !== "me") { autoStop.farSide = autoStop.heardThem = true; autoStop.lastThemAt = Date.now(); }
     broadcast({ type: "segment", meetingId: meeting.id, segment });
   });
   recorder.on("level", (rms) => {
@@ -102,22 +104,26 @@ function startRecording(title, resumed = null, source = "mac") {
 
   recorder.start();
 
+  // the call ended and nobody pressed stop (server/autostop.js)
+  autoStopTimer = setInterval(() => {
+    if (activeMeeting !== meeting) return;
+    const ends = meeting.calendar && Date.parse(meeting.calendar.endsAt);
+    const why = shouldAutoStop({
+      now: Date.now(), startedAt: recorder.startTime, scheduledEnd: ends || 0, ...autoStop, cfg: config.autoStop,
+    });
+    if (!why) return;
+    console.error(`[autostop] ${why} — stopping "${meeting.title}"`);
+    stopRecording(why).catch((e) => console.error("[autostop]", e.message));
+  }, 30e3);
+
   if (source !== "phone" && config.watcher.enabled && fs.existsSync(Watcher.binPath())) {
     watcher = new Watcher(meeting, config, store, recorder.startTime);
     watcher.on("status", (s) => {
       console.error("[meetwatch]", s.watching ? `watching: ${s.title}` : "no meeting window");
       watcherStatus = s;
-      if (s.watching) { autoStop.sawWindow = true; autoStop.goneSince = 0; }
-      else if (!autoStop.goneSince) autoStop.goneSince = Date.now();
+      if (s.watching) autoStop.farSide = true;
       broadcast({ type: "watcher", ...s });
     });
-    // the call ended and nobody pressed stop (server/autostop.js)
-    autoStopTimer = setInterval(() => {
-      const minutes = config.watcher.autoStopMin;
-      if (activeMeeting !== meeting || !shouldAutoStop({ now: Date.now(), ...autoStop, minutes })) return;
-      console.error(`[autostop] no meeting window and nobody talking for ${minutes} min — stopping "${meeting.title}"`);
-      stopRecording().catch((e) => console.error("[autostop]", e.message));
-    }, 30e3);
     watcher.on("frame", (frame) => broadcast({ type: "watcherFrame", frame }));
     watcher.start();
   }
@@ -186,7 +192,8 @@ async function applyCalendarEvent(meetingId) {
   });
 }
 
-async function stopRecording() {
+// autoStopped: why the recording ended by itself (server/autostop.js), if it did
+async function stopRecording(autoStopped = null) {
   if (!recorder) return null;
   const rec = recorder;
   const meeting = activeMeeting;
@@ -215,6 +222,7 @@ async function stopRecording() {
   meta.endedAt = new Date().toISOString();
   meta.durationSec = duration;
   meta.status = "done";
+  if (autoStopped) meta.autoStopped = autoStopped;
   store.saveMeta(meta);
   broadcast({ type: "meetingDone", meeting: meta });
   const willDiarize = config.diarization.auto && config.keepAudio && modelsAvailable(config);
