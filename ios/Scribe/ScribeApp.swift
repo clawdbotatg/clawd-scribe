@@ -1,18 +1,25 @@
 // clawd scribe for iPhone — record a meeting, get a transcript and notes.
-// Everything runs and stays on the phone.
+// Everything runs on the phone. Finished meetings are also sent to scribe on
+// a Mac on the same Wi-Fi (Sync.swift).
 import SwiftUI
 
 @main
 struct ScribeApp: App {
     @State private var library = Library()
     @State private var recorder = Recorder()
+    @State private var sync = MacSync()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             HomeView()
                 .environment(library)
                 .environment(recorder)
+                .environment(sync)
                 .tint(Color(red: 0.69, green: 0.33, blue: 0.18))
+                .onChange(of: phase, initial: true) { _, p in
+                    if p == .active { Task { await sync.run(library, skip: recorder.meetingId) } }
+                }
         }
     }
 }
@@ -25,6 +32,8 @@ struct HomeView: View {
     @State private var path: [String] = []
     @State private var error: String?
     @State private var starting = false
+    @State private var showMac = false
+    @Environment(MacSync.self) private var sync
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -39,6 +48,12 @@ struct HomeView: View {
                             HStack {
                                 if recorder.meetingId == m.id { Circle().fill(scribeRed).frame(width: 8, height: 8) }
                                 Text(m.title).font(.headline).lineLimit(2)
+                                Spacer()
+                                if recorder.meetingId != m.id {
+                                    Image(systemName: sync.sent.contains(m.id) ? "checkmark.circle" : "arrow.up.circle")
+                                        .font(.caption)
+                                        .foregroundStyle(sync.sent.contains(m.id) ? Color.secondary : scribeRed)
+                                }
                             }
                             Text(m.startedAt.formatted(date: .abbreviated, time: .shortened)
                                  + (m.durationSec > 0 ? " · " + clock(m.durationSec) : ""))
@@ -55,6 +70,17 @@ struct HomeView: View {
             }
             .navigationTitle("scribe")
             .navigationDestination(for: String.self) { id in MeetingView(id: id) }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showMac = true } label: { Image(systemName: "desktopcomputer") }
+                }
+            }
+            .sheet(isPresented: $showMac) { MacSheet() }
+            .refreshable { await sync.run(library, skip: recorder.meetingId) }
+            .onChange(of: path) { _, p in
+                // back on the list: send whatever was just finished or edited
+                if p.isEmpty { Task { await sync.run(library, skip: recorder.meetingId) } }
+            }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 6) {
                     if let error { Text(error).font(.footnote).foregroundStyle(scribeRed) }
@@ -115,6 +141,7 @@ struct MeetingView: View {
     @State private var error: String?
     @State private var stopping = false
     @FocusState private var notesFocused: Bool
+    @Environment(MacSync.self) private var sync
 
     private var live: Bool { recorder.meetingId == id }
     private var segments: [Segment] { live ? recorder.segments : saved }
@@ -265,6 +292,7 @@ struct MeetingView: View {
         }
         stopping = false
         if !segs.isEmpty || !notes.isEmpty { await generate() }
+        await sync.run(library, skip: recorder.meetingId)
     }
 
     private func generate() async {
@@ -280,6 +308,45 @@ struct MeetingView: View {
             library.writeText(id, "summary.md", md)
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+// Where finished meetings are sent.
+struct MacSheet: View {
+    @Environment(MacSync.self) private var sync
+    @Environment(Library.self) private var library
+    @Environment(Recorder.self) private var recorder
+    @Environment(\.dismiss) private var dismiss
+    @State private var host = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(MacSync.defaultHost, text: $host)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                } header: { Text("Mac running scribe") } footer: {
+                    Text("Finished meetings are sent here over Wi-Fi. A ✓ on a meeting means the Mac has it.")
+                }
+                Section {
+                    Button("Send now") {
+                        sync.host = host
+                        Task { await sync.run(library, skip: recorder.meetingId) }
+                    }
+                    if !sync.status.isEmpty { Text(sync.status).font(.footnote).foregroundStyle(.secondary) }
+                }
+            }
+            .navigationTitle("Send to Mac")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { sync.host = host; dismiss() }
+                }
+            }
+            .onAppear { host = sync.host }
         }
     }
 }

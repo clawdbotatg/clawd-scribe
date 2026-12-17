@@ -840,6 +840,9 @@ function handleWS(msg) {
         renderSpeakers();
       }
       break;
+    case "meetingImported": // a recording arrived from the iPhone app
+      refreshMeetings();
+      break;
     case "diarizeStart":
       if (state.current && state.current.meta.id === msg.meetingId) {
         $("diarizeBtn").disabled = true;

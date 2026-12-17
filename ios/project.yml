@@ -1,6 +1,7 @@
 # xcodegen spec — `xcodegen generate` in this dir → Scribe.xcodeproj
 # clawd scribe for iPhone: records, transcribes (Apple on-device speech) and
-# writes notes (Apple on-device model). Nothing leaves the phone.
+# writes notes (Apple on-device model). Finished meetings are sent to scribe on
+# a Mac on the same Wi-Fi; nothing goes anywhere else.
 name: Scribe
 options:
   bundleIdPrefix: com.clawd.scribe
@@ -28,10 +29,13 @@ targets:
         CFBundleName: Scribe
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
-        NSMicrophoneUsageDescription: scribe records your meeting. Audio stays on this phone.
+        NSMicrophoneUsageDescription: scribe records your meeting. Audio goes only to your own Mac.
         NSSpeechRecognitionUsageDescription: scribe turns the meeting into text on this phone.
         NSCalendarsFullAccessUsageDescription: scribe names a recording after the calendar event you're in.
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSLocalNetworkUsageDescription: scribe sends finished meetings to scribe on your Mac.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false

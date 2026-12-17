@@ -24,10 +24,17 @@
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>scribe names a recording after the calendar event you're in.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>scribe sends finished meetings to scribe on your Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>scribe records your meeting. Audio stays on this phone.</string>
+	<string>scribe records your meeting. Audio goes only to your own Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>scribe turns the meeting into text on this phone.</string>
 	<key>UIBackgroundModes</key>

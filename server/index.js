@@ -14,6 +14,7 @@ const { Recorder } = require("./recorder");
 const { generateNotes } = require("./summarize");
 const { sttInstalled } = require("./transcribe");
 const { diarizeMeeting, modelsAvailable } = require("./diarize");
+const phoneImport = require("./import");
 const { Watcher } = require("./watcher");
 const { shouldAutoStop } = require("./autostop");
 const { ChatWatcher } = require("./chat");
@@ -626,6 +627,24 @@ async function handle(req, res) {
         }
         recorder.pushPhone(pcm);
         return json(res, 200, { ok: true });
+      }
+      // PUT /api/import/:id        { meta, transcript, notes, summary }
+      // PUT /api/import/:id/audio  raw audio.m4a
+      // A meeting recorded by the iPhone app (server/import.js).
+      if (req.method === "PUT" && parts[1] === "import" && parts[2]) {
+        if (parts[3] === "audio") {
+          const r = await phoneImport.importAudio(store, parts[2], req);
+          console.log(`[import] ${r.id} audio ${r.bytes} bytes`);
+          broadcast({ type: "meetingImported", meetingId: r.id });
+          if (config.diarization.auto && modelsAvailable(config)) {
+            runDiarize(r.id).catch((e) => console.error("[diarize]", e.message));
+          }
+          return json(res, 200, { ok: true, id: r.id });
+        }
+        const r = phoneImport.importText(store, parts[2], await readBody(req));
+        console.log(`[import] ${r.id} "${r.meta.title}" from the phone`);
+        broadcast({ type: "meetingImported", meetingId: r.id });
+        return json(res, 200, { ok: true, id: r.id, hasAudio: r.hasAudio });
       }
       // GET /api/meetings
       if (req.method === "GET" && parts[1] === "meetings" && !parts[2]) {

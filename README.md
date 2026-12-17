@@ -177,6 +177,13 @@ xcodebuild -project Scribe.xcodeproj -scheme Scribe -destination 'generic/platfo
 xcrun devicectl device install app --device <device-id> build/Build/Products/Debug-iphoneos/Scribe.app
 ```
 
+**Sending to a Mac.** A finished meeting is sent over Wi-Fi to scribe on a Mac
+(`PUT /api/import/:id`, `server/import.js`), where it shows up next to the
+Mac's own meetings and gets speaker ID. Set the Mac's address with the
+computer button on the app's list (default `clawds-Mac-mini.local:3123`). A ✓
+on a meeting means the Mac has it. No Mac in reach: it waits and goes the next
+time the app is opened.
+
 ## Configuration
 
 Edit `data/config.json` (created on first run):
