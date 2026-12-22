@@ -106,7 +106,7 @@ and they stick across restarts. (Restarting after a code update = quit the
 1. Hit **Record** when your meeting starts. Within a second the title becomes the calendar event you're in (see **Calendar** below). When meetings overlap, the others show as **also on now** buttons under the title: one tap swaps. Type a title and it's yours: nothing ever overwrites it.
 2. The live transcript appears within ~15 seconds, labeled **Me** (your mic) or **Them** (system audio). A recording nobody stops ends by itself once the far side has been quiet for a while (`autoStop` in the config; 3 hours at most). Hover a line and hit its **✕** to delete it (small talk at the start, goodbyes at the end); the toast offers **Undo**. Deleted lines are gone from the notes, search and MCP too.
 3. Type rough notes in **My notes** during the call — just fragments of what mattered.
-4. Hit **Stop**. Speaker identification runs automatically; remote voices become **Speaker 1/2/3** chips — click a chip to type the person's real name.
+4. Voices get numbers while you record (a line it isn't sure of just says **Them**). Hit **Stop** and a more careful pass runs over the whole recording; remote voices become **Speaker 1/2/3** chips — click a chip to type the person's real name.
 5. Hit **✨ Generate**. The LLM merges your notes with the speaker-labeled transcript into structured notes (summary, key points, decisions, action items with owners).
 
 **Who is who?** Your voice never needs diarizing — it arrives on its own channel (your mic), so "Me" is ground truth. Only the remote side is clustered by voice. Names come from two places: the **vision watcher** (below) auto-fills them when it can, and the rename chips are the manual override. Names persist per meeting and flow into the generated notes.
@@ -197,7 +197,7 @@ turns it all off. `node tools/bridge-peek.mjs` shows what the scribe sees.
 
 **The vision watcher.** While recording, a second native helper looks for a window whose title matches a meeting app (`meet`, `zoom`, `teams`, `webex` — configurable), captures one frame per second, OCRs it with Apple's on-device Vision framework, and finds the active-speaker border (Meet's blue / Zoom's green tile outline) by color clustering. That produces "Tom Chen's tile was highlighted from 4:10–4:25". After the meeting, voice cluster turns are matched against that timeline — consistent overlap means Speaker 2 *is* Tom Chen, and the chip is named automatically (your manual renames always win; ambiguous overlaps are left alone). Caveats: keep the meeting tab as the **active tab** of its browser window (its title is how the window is found — naturally true when you're in the call), and a 👁 badge in the sidebar shows which window is being watched. If the UI of Meet/Zoom changes their highlight colors, tweak `watcher.colors` in config. Everything stays on your machine. The only pictures saved are the meeting snapshots and small face crops for the speaker chips, in the meeting's folder.
 
-**Record from your phone (in-person meetings).** Open the 📱 link at the bottom of the sidebar on your phone — `https://<mac-lan-ip>:3124/phone`, same wifi. The first time, Safari warns about the certificate (it's self-signed, made on your Mac); tap *Show Details → visit this website*. Tap **Record**, put the phone on the table, keep the screen on. The phone only streams audio; the Mac transcribes, identifies speakers and writes the notes as usual. Everyone in the room is one audio channel, so you show up as a Speaker too — name the chips after. Calls running *on* the phone can't be recorded (iOS blocks it). Locking the screen pauses the mic; the gap is kept as silence.
+**Record from your phone (in-person meetings).** Open the 📱 link at the bottom of the sidebar on your phone — `https://<mac-lan-ip>:3124/phone`, same wifi. The first time, Safari warns about the certificate (it's self-signed, made on your Mac); tap *Show Details → visit this website*. Tap **Record**, put the phone on the table, keep the screen on. The phone only streams audio; the Mac transcribes, identifies speakers and writes the notes as usual. Everyone in the room is one audio channel, so you are one of the voices; it knows yours from your earlier Mac recordings (`data/my-voice.json`, never leaves the Mac, delete it to forget) and names it. Calls running *on* the phone can't be recorded (iOS blocks it). Locking the screen pauses the mic; the gap is kept as silence.
 
 ## iPhone app (fully on the phone)
 
@@ -245,6 +245,7 @@ Edit `data/config.json` (created on first run):
   "diarization": {
     "threshold": 1.1,     // lower = more speakers detected, higher = fewer
     "auto": true,         // identify speakers automatically on stop
+    "live": true,         // number the voices during the recording too
     "selfNames": []       // your name on meeting tiles — never given to a remote voice (usually auto-detected)
   },
   "calendar": {

@@ -334,6 +334,10 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   // a renamed user is still "Me" to the prompts
   store.saveMeta({ ...store.getMeta(m.id), speakers: { me: "Sam" } });
   assert.match(w.lines([{ t: 1, who: "me", text: "hi" }]), /Me \(Sam\): hi/);
+  // in a phone recording the user is one of the voices; the others keep their number
+  store.saveMeta({ ...store.getMeta(m.id), speakers: { me: "Sam", 1: "Sam", 2: "Speaker 2" } });
+  assert.strictEqual(w.lines([{ t: 1, who: "them", speaker: 1, self: true, text: "hi" }, { t: 2, who: "them", speaker: 2, text: "yo" }, { t: 3, who: "them", text: "hm" }]),
+    "[0:01] Me (Sam): hi\n[0:02] Speaker 2: yo\n[0:03] Them: hm");
 
   // off and on again while a to-do is being added and a question is open: the
   // new one gets the result, the old one saves nothing more

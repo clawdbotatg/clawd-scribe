@@ -424,6 +424,15 @@ class Watcher extends EventEmitter {
     };
   }
 
+  // What stop() will write to vision.json, as far as naming voices needs it.
+  names() {
+    this.dedupe();
+    return {
+      roster: [...this.roster.keys()].map((key) => ({ name: this.displayForm(key), face: !!this.bestFace(key) })),
+      speaking: this.buildTimeline().map((iv) => ({ ...iv, name: this.displayForm(iv.name) })),
+    };
+  }
+
   // Merge per-second samples into speaking intervals.
   buildTimeline() {
     const out = [];

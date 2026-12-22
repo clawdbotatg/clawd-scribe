@@ -172,6 +172,38 @@ function autoNameSpeakers(meta, turns, vision, segments, config) {
   return assigned;
 }
 
+// The voices are numbered anew here: number 2 during the call can be another
+// person than number 2 now. A name given to a voice goes with that voice's
+// lines, or is dropped when they no longer belong together.
+function carryNames(meta, before, segments) {
+  const old = meta.speakers || {};
+  const next = {};
+  for (const k of Object.keys(old)) if (!/^\d+$/.test(k)) next[k] = old[k]; // "me"
+  const lines = new Map(); // old number -> new number -> lines
+  segments.forEach((s, i) => {
+    if (typeof before[i] !== "number") return;
+    if (!lines.has(before[i])) lines.set(before[i], new Map());
+    const m = lines.get(before[i]);
+    m.set(s.speaker, (m.get(s.speaker) || 0) + 1);
+  });
+  const claims = [];
+  for (const [k, name] of Object.entries(old)) {
+    if (!/^\d+$/.test(k) || /^Speaker \d+$/.test(name)) continue;
+    if ((meta.autoNamed || {})[k] === name) continue; // worked out again from the screen
+    const m = lines.get(Number(k));
+    if (!m) {
+      claims.push({ to: k, name, n: 0 });
+      continue;
+    }
+    const all = [...m.values()].reduce((a, b) => a + b, 0);
+    const [to, n] = [...m].sort((a, b) => b[1] - a[1])[0];
+    if (to != null && n >= all * 0.6) claims.push({ to: String(to), name, n });
+  }
+  for (const c of claims.sort((a, b) => b.n - a.n)) if (!next[c.to]) next[c.to] = c.name;
+  meta.speakers = next;
+  meta.autoNamed = {};
+}
+
 async function diarizeMeeting(id, store, config) {
   const wavPath = path.join(store.meetingDir(id), "audio.wav");
   if (!fs.existsSync(wavPath)) throw new Error("no audio.wav for this meeting");
@@ -182,11 +214,12 @@ async function diarizeMeeting(id, store, config) {
   const turns = await runWorker(wavPath, config);
   store.writeText(id, "turns.json", JSON.stringify(turns, null, 1));
   const segments = store.getTranscript(id);
+  const before = segments.map((s) => s.speaker);
   const used = labelSegments(segments, turns);
   store.writeText(id, "transcript.json", JSON.stringify(segments, null, 1));
 
   const meta = store.getMeta(id);
-  meta.speakers = meta.speakers || {};
+  carryNames(meta, before, segments);
   for (const sid of used) {
     if (!meta.speakers[sid]) meta.speakers[sid] = `Speaker ${sid}`;
   }
@@ -212,4 +245,4 @@ async function diarizeMeeting(id, store, config) {
   return { meta, segments, turnCount: turns.length, speakerCount: used.size, autoNames };
 }
 
-module.exports = { diarizeMeeting, modelsAvailable, autoNameSpeakers, selfNameKeys };
+module.exports = { diarizeMeeting, modelsAvailable, autoNameSpeakers, selfNameKeys, carryNames };

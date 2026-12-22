@@ -15,11 +15,12 @@ const { Recorder } = require("./recorder");
 const { generateNotes } = require("./summarize");
 const { ClaudePool, readTokens } = require("./claude");
 const { Wingman } = require("./wingman");
+const { LiveVoices } = require("./voices");
 const { Glance, checkScreen } = require("./glance");
 const { meetingPicture } = require("./screen");
 const { setupTeleprompter, obsInstalled } = require("./obs");
 const { sttInstalled } = require("./transcribe");
-const { diarizeMeeting, modelsAvailable } = require("./diarize");
+const { diarizeMeeting, modelsAvailable, autoNameSpeakers } = require("./diarize");
 const phoneImport = require("./import");
 const { Watcher } = require("./watcher");
 const { shouldAutoStop } = require("./autostop");
@@ -83,13 +84,17 @@ function startRecording(title, resumed = null, source = "mac") {
     store.saveMeta(meeting);
   }
   activeMeeting = meeting;
-  recorder = new Recorder(meeting, config, store, { source });
+  const voices = config.diarization.live && fs.existsSync(config.diarization.embModel)
+    ? new LiveVoices({ model: config.diarization.embModel, file: path.join(store.DATA_DIR, "my-voice.json"), phone: source === "phone" })
+    : null;
+  recorder = new Recorder(meeting, config, store, { source, voices });
 
   // a phone recording's far side is the whole room; a Mac one has a far side
   // once a meeting window shows or system audio speaks
   autoStop = { farSide: source === "phone", heardThem: false, lastThemAt: Date.now() };
   recorder.on("segment", (segment) => {
     if (segment.who !== "me") { autoStop.farSide = autoStop.heardThem = true; autoStop.lastThemAt = Date.now(); }
+    if (segment.speaker) nameVoices(meeting.id, segment);
     broadcast({ type: "segment", meetingId: meeting.id, segment });
     if (wingman) wingman.onSegment(segment);
   });
@@ -157,6 +162,30 @@ function startRecording(title, resumed = null, source = "mac") {
     applyCalendarEvent(meeting.id).catch((e) => console.error("[calendar]", e.message));
   }
   return meeting;
+}
+
+// Names for the voices heard so far: the user's own on a phone recording, the
+// others from whose tile lights up, by the same strict rules as after the call.
+let namedAt = 0;
+function nameVoices(id, segment) {
+  try {
+    const meta = store.getMeta(id);
+    meta.speakers = meta.speakers || {};
+    const was = JSON.stringify(meta.speakers);
+    if (segment.self && !meta.speakers[segment.speaker]) {
+      meta.speakers[segment.speaker] = (config.diarization.selfNames || [])[0] || "Me";
+    } else if (watcher && Date.now() - namedAt > 20e3) {
+      namedAt = Date.now();
+      const segments = store.getTranscript(id);
+      const turns = segments.filter((s) => s.speaker).map((s) => ({ start: s.t, end: s.end, speaker: s.speaker - 1 }));
+      autoNameSpeakers(meta, turns, watcher.names(), segments, config);
+    }
+    if (JSON.stringify(meta.speakers) === was) return;
+    store.saveMeta(meta);
+    broadcast({ type: "speakersUpdated", meetingId: id, speakers: meta.speakers });
+  } catch (e) {
+    console.error("[voices] names:", e.message);
+  }
 }
 
 // Title a just-started meeting after the calendar event happening now, and

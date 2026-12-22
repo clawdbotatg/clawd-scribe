@@ -83,6 +83,7 @@ const DEFAULTS = {
     minDurationOn: 0.3,
     minDurationOff: 0.5,
     auto: true, // run automatically when a recording stops
+    live: true, // number the voices during the call too (server/voices.js)
     // your own display name(s) on meeting tiles — never given to a remote
     // voice. Usually auto-detected (your tile lights up while you talk).
     selfNames: [],

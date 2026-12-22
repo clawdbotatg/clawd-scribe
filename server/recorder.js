@@ -150,6 +150,7 @@ class Recorder extends EventEmitter {
   constructor(meeting, config, store, opts = {}) {
     super();
     this.source = opts.source || "mac";
+    this.voices = opts.voices || null; // who is speaking, live (server/voices.js)
     this.phoneBytes = 0;
     this.phoneLastAt = 0;
     this.phoneWarned = false;
@@ -434,9 +435,11 @@ class Recorder extends EventEmitter {
     this.queue = this.queue
       .then(async () => {
         const terms = this.terms();
+        const prints = this.voices ? this.voices.listen(pcm) : null;
         const text = await transcribeChunk(pcm, this.config, terms);
         if (text) {
           const segment = {
+            ...(prints ? this.voices.place(await prints, who) : {}),
             t: Math.round(startSec),
             end: Math.round(startSec + durSec),
             who,
@@ -486,6 +489,7 @@ class Recorder extends EventEmitter {
     // daemon killed while waiting on it must not leave a WAV with an empty header.
     await this.finalizeWav();
     await this.queue;
+    if (this.voices) this.voices.stop();
   }
 
   finalizeWav() {
