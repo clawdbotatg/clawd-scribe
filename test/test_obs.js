@@ -3,7 +3,7 @@
 // Run: node test/test_obs.js
 const assert = require("assert");
 const { WebSocketServer } = require("ws");
-const { setup, projectorUp, layout } = require("../server/obs");
+const { setup, connect, pickMeeting, projectorUp, layout } = require("../server/obs");
 
 const MONITORS = [
   { monitorIndex: 0, monitorName: "Main(0)", monitorPositionX: 0, monitorPositionY: 0, monitorWidth: 2560, monitorHeight: 1440 },
@@ -22,6 +22,7 @@ function fakeObs(over = {}) {
     GetSceneList: () => ({ currentPreviewSceneName: s.preview, currentProgramSceneName: s.program, scenes: [{ sceneName: "camera" }, { sceneName: "teleprompter" }] }),
     GetSceneItemList: () => ({ sceneItems: [{ inputKind: "screen_capture", sceneItemId: 1, sceneItemEnabled: true, sourceName: "cap", sceneItemTransform: s.transform }] }),
     GetMonitorList: () => ({ monitors: s.monitors || MONITORS }),
+    GetSourceActive: (d) => ({ videoActive: (s.live || []).includes(d.sourceName) }),
     GetInputSettings: () => ({ inputSettings: s.settings }),
     GetVideoSettings: () => ({ baseWidth: 1920, baseHeight: 1080 }),
     GetStudioModeEnabled: () => ({ studioModeEnabled: s.studio }),
@@ -50,6 +51,9 @@ function fakeObs(over = {}) {
       const { op, d } = JSON.parse(raw);
       if (op === 1) return ws.send(JSON.stringify({ op: 2, d: {} }));
       if (!d.requestType.startsWith("Get")) s.changes.push(d.requestType);
+      if (s.failOn && s.failOn(d, s)) {
+        return ws.send(JSON.stringify({ op: 7, d: { requestType: d.requestType, requestId: d.requestId, requestStatus: { result: false, comment: "boom" } } }));
+      }
       const responseData = answers[d.requestType](d.requestData) || {};
       ws.send(JSON.stringify({ op: 7, d: { requestType: d.requestType, requestId: d.requestId, requestStatus: { result: true }, responseData } }));
     });
@@ -76,7 +80,6 @@ async function run(over, meeting = { id: 7, title: "Meet - demo" }) {
   let r = await run({});
   assert.ifError(r.error);
   assert.deepStrictEqual(r.s.changes, []);
-  assert.strictEqual(r.out.warning, null);
 
   // everything wrong: old window, not mirrored, studio mode off, no projector
   r = await run({
@@ -102,8 +105,38 @@ async function run(over, meeting = { id: 7, title: "Meet - demo" }) {
     assert.notStrictEqual(r.s.settings.show_cursor, false); // put back
   }
 
-  // the teleprompter scene is the live one: say so
-  assert.match((await run({ program: "teleprompter" })).out.warning, /live scene/);
+  // on air (the scene is live, or the live scene uses the same capture): refuse, change nothing
+  for (const over of [{ program: "teleprompter" }, { live: ["cap"] }, { live: ["teleprompter"] }]) {
+    r = await run({ settings: { type: 1, window: 3 }, ...over });
+    assert.match(r.error.message, /Nothing changed/);
+    assert.deepStrictEqual(r.s.changes, []);
+  }
+
+  // the restart fails halfway: the cursor setting is still put back
+  r = await run({ picture: false, failOn: (d, s) => {
+    if (d.requestType !== "SetInputSettings" || d.requestData.inputSettings.show_cursor !== false) return false;
+    s.settings.show_cursor = false; // applied, but the answer is an error
+    return true;
+  } });
+  assert.match(r.error.message, /boom/);
+  assert.strictEqual(r.s.settings.show_cursor, true);
+
+  // garbage from OBS is an error, not a crash
+  const bad = new WebSocketServer({ port: 0 });
+  bad.on("connection", (ws) => ws.send("not json"));
+  await new Promise((r2) => (bad.address() ? r2() : bad.once("listening", r2)));
+  await assert.rejects(connect({ url: `ws://127.0.0.1:${bad.address().port}` }), /unreadable/);
+  bad.close();
+
+  // which window is the call
+  const win = (title, score, area = 100) => ({ title, score, area });
+  const pick = (...c) => (pickMeeting(c) || {}).title;
+  assert.strictEqual(pick(win("Chat | Microsoft Teams", 6, 900), win("Meet - demo 🔊", 2)), "Meet - demo 🔊");
+  assert.strictEqual(pick(win("Zoom Workplace", 6, 900), win("Meet - demo", 2)), "Meet - demo");
+  assert.strictEqual(pick(win("Meet the team 🔊", 2, 900), win("Meet - demo", 2)), "Meet - demo");
+  assert.strictEqual(pick(win("Meet - old", 2, 900), win("Meet - now 🔊", 2)), "Meet - now 🔊");
+  assert.strictEqual(pick(win("Zoom Workplace", 6, 900), win("Zoom Meeting", 6)), "Zoom Meeting");
+  assert.strictEqual(pick(), undefined);
 
   // no meeting, or no teleprompter display: nothing in OBS is changed
   r = await run({ settings: { type: 1, window: 3 } }, null);

@@ -2,8 +2,8 @@
 // Claude Wingman's "Look at the screen" (server/screen.js): the frames
 // MeetWatch streams are too small to read slides from.
 // Usage: meetshot '{"patterns":["meet","zoom"]}'   exit 2 = no meeting window
-// With "find":true it takes no picture and prints JSON for server/obs.js: which
-// window is the meeting, and every window on screen, front to back.
+// With "find":true it takes no picture and prints JSON for server/obs.js: the
+// windows that could be the meeting, and every window on screen, front to back.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -13,9 +13,8 @@ var patterns = ["meet", "zoom", "teams", "webex"]
 var find = false
 if CommandLine.arguments.count > 1,
    let d = CommandLine.arguments[1].data(using: .utf8),
-   let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-   let p = o["patterns"] as? [String], !p.isEmpty {
-    patterns = p.map { $0.lowercased() }
+   let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+    if let p = o["patterns"] as? [String], !p.isEmpty { patterns = p.map { $0.lowercased() } }
     find = o["find"] as? Bool ?? false
 }
 
@@ -38,21 +37,17 @@ func score(_ w: SCWindow) -> Int {
 }
 
 func printWindows(_ all: [SCWindow]) -> Never {
-    // OBS's own projector windows can carry a meeting app's name. Between two
-    // meeting windows, the one making sound (Chrome's 🔊) is the call.
-    let found = all.filter { !($0.owningApplication?.applicationName ?? "").hasPrefix("OBS") }
-        .map { ($0, score($0), ($0.title ?? "").contains("🔊") ? 1 : 0) }.filter { $0.1 >= 2 }
-    let win = found.max(by: {
-        ($0.1, $0.2, $0.0.frame.width * $0.0.frame.height) < ($1.1, $1.2, $1.0.frame.width * $1.0.frame.height)
-    })?.0
+    // OBS's own projector windows can carry a meeting app's name.
+    let candidates = all.filter { !($0.owningApplication?.applicationName ?? "").hasPrefix("OBS") && score($0) >= 2 }
+        .map { ["id": Int($0.windowID), "title": $0.title ?? "", "app": $0.owningApplication?.applicationName ?? "",
+                "score": score($0), "area": $0.frame.width * $0.frame.height] as [String: Any] }
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     let windows = list.filter { $0[kCGWindowLayer as String] as? Int == 0 }.compactMap { w -> [String: Any]? in
         guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return nil }
         return ["app": w[kCGWindowOwnerName as String] as? String ?? "", "title": w[kCGWindowName as String] as? String ?? "",
                 "x": r.minX, "y": r.minY, "w": r.width, "h": r.height]
     }
-    var out: [String: Any] = ["windows": windows, "meeting": NSNull()]
-    if let win { out["meeting"] = ["id": Int(win.windowID), "title": win.title ?? "", "app": win.owningApplication?.applicationName ?? ""] }
+    let out: [String: Any] = ["windows": windows, "candidates": candidates]
     guard let d = try? JSONSerialization.data(withJSONObject: out) else { fail(1, "JSON failed") }
     FileHandle.standardOutput.write(d)
     exit(0)

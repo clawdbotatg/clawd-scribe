@@ -39,12 +39,28 @@ function obsSettings(file = OBS_CONFIG) {
 }
 const obsInstalled = () => fs.existsSync(OBS_CONFIG);
 
+// Which window is the call. A meeting app that is merely open (a Teams chat,
+// Zoom's home window) must not beat a call running in the browser, so signs of
+// a call count first: its title, then Chrome's 🔊, then the usual score.
+function pickMeeting(candidates) {
+  const rank = (c) => [
+    /^meet\s*[-–—]\s|\bzoom (meeting|webinar)\b/i.test(c.title) ? 1 : 0,
+    c.title.includes("🔊") ? 1 : 0,
+    c.score, c.area,
+  ];
+  const cmp = (a, b) => { const i = a.findIndex((v, k) => v !== b[k]); return i < 0 ? 0 : b[i] - a[i]; };
+  return [...candidates].sort((a, b) => cmp(rank(a), rank(b)))[0] || null;
+}
+
 // { meeting: {id,title,app} | null, windows: [{app,title,x,y,w,h}] front to back }
 function lookAtWindows(patterns) {
   return new Promise((resolve, reject) => {
     execFile(BIN, [JSON.stringify({ patterns, find: true })], { timeout: 6000 }, (e, out, err) => {
       try {
-        if (!e) return resolve(JSON.parse(out));
+        if (!e) {
+          const { candidates, windows } = JSON.parse(out);
+          return resolve({ meeting: pickMeeting(candidates), windows });
+        }
       } catch {}
       console.error("[obs] window lookup failed:", String(err || (e && e.message) || out).trim().slice(0, 200));
       reject(new Error("couldn't look at the windows on this Mac"));
@@ -82,7 +98,13 @@ function connect({ url, password }) {
       : e));
     ws.on("close", (code) => fail(new Error(code === 4009 ? "OBS refused the WebSocket password" : "OBS closed the connection")));
     ws.on("message", (raw) => {
-      const { op, d } = JSON.parse(raw);
+      let op, d;
+      try {
+        ({ op, d } = JSON.parse(raw));
+        if (!d) throw new Error("no data");
+      } catch {
+        return fail(new Error("OBS sent something unreadable"));
+      }
       if (op === 0) {
         const a = d.authentication;
         ws.send(JSON.stringify({ op: 1, d: {
@@ -96,8 +118,8 @@ function connect({ url, password }) {
         const w = waiting.get(d.requestId);
         waiting.delete(d.requestId);
         if (!w) return;
-        if (d.requestStatus.result) w.resolve(d.responseData || {});
-        else w.reject(new Error(`OBS: ${d.requestStatus.comment || d.requestType + " failed"}`));
+        if (d.requestStatus && d.requestStatus.result) w.resolve(d.responseData || {});
+        else w.reject(new Error(`OBS: ${(d.requestStatus && d.requestStatus.comment) || d.requestType + " failed"}`));
       }
     });
   });
@@ -132,6 +154,13 @@ async function setup(config, { look = lookAtWindows, wait = sleep } = {}) {
     const { sceneItems } = await obs.call("GetSceneItemList", { sceneName: scene });
     const item = sceneItems.find((i) => i.inputKind === "screen_capture");
     if (!item) throw new Error(`The “${scene}” scene in OBS has no macOS Screen Capture`);
+    // on air = the call sees it: leave it alone. The capture is checked too, as
+    // another scene (the live one) may use it.
+    const { currentProgramSceneName } = await obs.call("GetSceneList");
+    const onAir = async (sourceName) => (await obs.call("GetSourceActive", { sourceName })).videoActive;
+    if (currentProgramSceneName === scene || (await onAir(scene)) || (await onAir(item.sourceName))) {
+      throw new Error(`Nothing changed: the “${scene}” scene is live in OBS, so the call would see it. Put your camera live first, then press again.`);
+    }
     // looked up by name every time: OBS renumbers displays
     const { monitors } = await obs.call("GetMonitorList");
     const monitor = monitors.find((m) => m.monitorName.toLowerCase().includes(display.toLowerCase()));
@@ -139,17 +168,21 @@ async function setup(config, { look = lookAtWindows, wait = sleep } = {}) {
 
     // 1. the capture shows the meeting window
     const { inputSettings } = await obs.call("GetInputSettings", { inputName: item.sourceName });
+    const inputName = item.sourceName;
     const point = async (extra) => {
-      const inputName = item.sourceName;
-      // OBS refuses a window that opened after it last listed them (a new call,
-      // or the call's tab dragged out). Asking for the list refreshes it.
-      await obs.call("GetInputPropertiesListPropertyItems", { inputName, propertyName: "window" });
       await obs.call("SetInputSettings", {
         inputName, overlay: true, inputSettings: { type: WINDOW_CAPTURE, window: seen.meeting.id, ...extra },
       });
       await wait(700); // until then it still reports the old window's size (step 5)
     };
-    if (inputSettings.type !== WINDOW_CAPTURE || inputSettings.window !== seen.meeting.id) await point();
+    const refreshList = () =>
+      // OBS refuses a window that opened after it last listed them (a new call,
+      // or the call's tab dragged out). Asking for the list refreshes it.
+      obs.call("GetInputPropertiesListPropertyItems", { inputName, propertyName: "window" });
+    if (inputSettings.type !== WINDOW_CAPTURE || inputSettings.window !== seen.meeting.id) {
+      await refreshList();
+      await point();
+    }
     const where = { sceneName: scene, sceneItemId: item.sceneItemId };
     if (!item.sceneItemEnabled) await obs.call("SetSceneItemEnabled", { ...where, sceneItemEnabled: true });
 
@@ -197,17 +230,16 @@ async function setup(config, { look = lookAtWindows, wait = sleep } = {}) {
       // window again does nothing; a change to "show cursor" makes OBS start the
       // capture over, so flick it and put it back.
       const cursor = inputSettings.show_cursor !== false;
-      await point({ show_cursor: !cursor });
-      await point({ show_cursor: cursor });
+      await refreshList();
+      try {
+        await point({ show_cursor: !cursor });
+      } finally {
+        await point({ show_cursor: cursor });
+      }
       if (!(await picture())) throw new Error("OBS can't get a picture of the meeting window. Press again; if it keeps failing, restart OBS.");
     }
 
-    return {
-      title: seen.meeting.title,
-      // the one thing here only the user should change
-      warning: now.currentProgramSceneName === scene
-        ? `“${scene}” is also OBS's live scene, so the call sees it instead of your camera` : null,
-    };
+    return { title: seen.meeting.title };
   } finally {
     obs.close();
   }
@@ -219,4 +251,4 @@ function setupTeleprompter(config) {
   return running;
 }
 
-module.exports = { setupTeleprompter, setup, obsInstalled, projectorUp, layout };
+module.exports = { setupTeleprompter, setup, connect, pickMeeting, obsInstalled, projectorUp, layout };

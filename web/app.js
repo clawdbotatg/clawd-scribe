@@ -630,8 +630,7 @@ $("obsBtn").onclick = async () => {
   btn.textContent = "Setting up…";
   try {
     const r = await api("POST", "teleprompter");
-    if (r.warning) toast("On the teleprompter, but careful: " + r.warning);
-    else toast(`On the teleprompter: ${r.title}`, true);
+    toast(`On the teleprompter: ${r.title}`, true);
   } catch (e) {
     toast(e.message);
   }
