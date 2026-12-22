@@ -7,9 +7,24 @@ let data = null;
 let touched = 0;
 let said = null; // "what did they just say?", on top of the list until tapped
 let ws = null;
+let gliding = false; // a list is still rolling after a drag
 
 function set(id, text) {
   if ($(id).textContent !== text) $(id).textContent = text;
+}
+
+// text whose hard words can be tapped
+function rich(el, text) {
+  const key = JSON.stringify([text, data.terms ? data.terms.length : 0, (data.terms || []).at(-1)]);
+  if (el._rich === key) return;
+  el._rich = key;
+  el.replaceChildren(...splitTerms(text, data.terms).map((p) => {
+    if (!p.term) return p.text;
+    const s = document.createElement("span");
+    s.className = "term";
+    s.textContent = p.text;
+    return s;
+  }));
 }
 
 function note(x) {
@@ -37,7 +52,7 @@ function drawQa(qa) {
       n.className = "qa";
       list.prepend(n);
     }
-    const key = JSON.stringify(x);
+    const key = JSON.stringify([x, (data.terms || []).length]);
     if (n.dataset.key === key) return;
     n.dataset.key = key;
     const a = x.a || "…";
@@ -47,7 +62,8 @@ function drawQa(qa) {
     ].filter(([, text]) => text).map(([cls, text]) => {
       const d = document.createElement("div");
       d.className = cls;
-      d.textContent = text;
+      if (cls.startsWith("note")) d.textContent = text;
+      else rich(d, text);
       return d;
     }));
   });
@@ -93,12 +109,46 @@ function drawTodos(todos = []) {
   });
 }
 
+// A tapped word: what it means, on top of everything until closed.
+let popped = null;
+function drawPop() {
+  $("pop").hidden = !popped;
+  if (!popped) return;
+  const d = (data.defs || []).find((x) => x.key === popped.toLowerCase().replace(/\s+/g, " "));
+  set("popTerm", popped);
+  rich($("popText"), (d && d.text) || (d && d.state === "failed" ? "Couldn't look it up. Tap the word to try again." : "Looking it up…"));
+  let from = "";
+  try { from = d && d.url ? " · " + new URL(d.url).hostname.replace(/^www\./, "") : ""; } catch {}
+  set("popNote", !d || !d.text ? "" : d.state === "checked" ? "✓ checked" + from : d.state === "checking" ? "quick answer, checking…" : "quick answer, not checked");
+}
+// a drag, or a tap that stops a gliding list, is not a tap on a word
+let down = null;
+addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, moving: gliding }; }, true);
+addEventListener("click", (e) => {
+  const word = e.target.closest(".term");
+  if (!word) {
+    if (e.target.id === "pop" || e.target.closest("#popClose")) {
+      popped = null;
+      drawPop();
+    }
+    return;
+  }
+  e.stopPropagation(); // the box around it has its own tap
+  if (down && (down.moving || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12)) return;
+  popped = word.textContent;
+  const around = word.closest("li, .qa, p, #popText, #ask") || word.parentElement;
+  drawPop();
+  fetch("define", { method: "POST", body: JSON.stringify({ word: popped, around: around.textContent.slice(0, 500) }) })
+    .then((r) => { if (!r.ok) throw new Error("couldn't look that up"); })
+    .catch((err) => { popped = null; drawPop(); fail(err.message); });
+}, true);
+
 function draw() {
   if (!data) return;
   drawTodos(data.todos);
   const { qa, now, topics } = data;
   $("saidBox").hidden = said === null;
-  set("saidText", said || "");
+  rich($("saidText"), said || "");
   $("empty").hidden = qa.length > 0 || said !== null;
   drawQa(qa);
   if (Date.now() - touched > HOLD && $("card").scrollTop > 0) $("card").scrollTo({ top: 0, behavior: "smooth" });
@@ -109,23 +159,25 @@ function draw() {
   if (ask) {
     $("ask").className = ask.until ? "settled" : "";
     set("askHead", ask.until ? "They wanted you to" : "They want you to");
-    set("askText", ask.text);
-    set("askMore", ask.more || "");
+    rich($("askText"), ask.text);
+    rich($("askMore"), ask.more || "");
   }
-  set("now", (now && now.text) || "Listening…");
+  rich($("now"), (now && now.text) || "Listening…");
   const recent = (now && now.recent) || [];
   $("recentBox").hidden = !recent.length;
-  if ($("recent").dataset.key !== JSON.stringify(recent)) {
-    $("recent").dataset.key = JSON.stringify(recent);
+  const recentKey = JSON.stringify([recent, (data.terms || []).length]);
+  if ($("recent").dataset.key !== recentKey) {
+    $("recent").dataset.key = recentKey;
     $("recent").replaceChildren(...recent.map((text) => {
       const li = document.createElement("li");
-      li.textContent = text;
+      rich(li, text);
       return li;
     }));
   }
   $("tldrBox").hidden = !data.tldr;
-  set("tldr", data.tldr || "");
-  const key = JSON.stringify(topics);
+  rich($("tldr"), data.tldr || "");
+  drawPop();
+  const key = JSON.stringify([topics, (data.terms || []).length]);
   if ($("topics").dataset.key !== key) {
     $("topics").dataset.key = key;
     const box = $("topicsBox");
@@ -134,11 +186,13 @@ function draw() {
       const li = document.createElement("li");
       if (i === 0) li.className = "cur";
       const b = document.createElement("b");
-      b.textContent = t.title;
-      li.append(b, t.gist || "");
+      rich(b, t.title);
+      const gist = document.createElement("span");
+      rich(gist, t.gist || "");
+      li.append(b, gist);
       if (t.outcome) {
         const out = document.createElement("i");
-        out.textContent = "→ " + t.outcome;
+        rich(out, "→ " + t.outcome);
         li.append(out);
       }
       return li;
@@ -169,6 +223,7 @@ for (const el of [$("card"), $("sofar"), $("topicsBox")]) {
   let glide = 0;
   el.addEventListener("pointerdown", (e) => {
     cancelAnimationFrame(glide);
+    gliding = false;
     if (e.pointerType === "touch") return; // scrolls by itself
     y = e.clientY;
     speed = 0;
@@ -193,7 +248,8 @@ for (const el of [$("card"), $("sofar"), $("topicsBox")]) {
       last = now;
       el.scrollTop += speed * dt;
       speed *= Math.exp(-dt / 300);
-      if (Math.abs(speed) > 0.03) glide = requestAnimationFrame(roll);
+      gliding = Math.abs(speed) > 0.03;
+      if (gliding) glide = requestAnimationFrame(roll);
     };
     glide = requestAnimationFrame(roll);
   };

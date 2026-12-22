@@ -925,21 +925,24 @@ function renderWingman() {
   $("wingError").textContent = w.error ? "Claude: " + w.error : "";
   const n = w.now;
   const ask = w.ask && !w.ask.hidden ? w.ask : null;
+  // hard words can be clicked while Wingman is on
+  const te = (text) => !on ? esc(text) : splitTerms(text, w.terms).map((p) => (p.term ? `<span class="term">${esc(p.text)}</span>` : esc(p.text))).join("");
+  renderWingPop(on);
   setHtml("wingNow", !on ? "" : !n ? '<p class="wing-dim">Listening…</p>'
     : `<div class="wing-h">Now${n.topic ? " · " + esc(n.topic) : ""}<span id="wingAge"></span></div>` +
-      `<p>${esc(n.text || "")}</p>` +
-      (ask ? `<p class="wing-ask"><button id="wingAskHide" data-id="${esc(ask.id)}">Hide</button><b>${ask.until ? "They asked" : "Ask"}:</b> ${esc(ask.text)}</p>${ask.more ? `<p>${esc(ask.more)}</p>` : ""}` : '<p class="wing-dim">Nobody is asking you for anything.</p>') +
-      ((n.recent || []).length ? `<div class="wing-h">Recent</div><ul class="wing-recent">${n.recent.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""));
+      `<p>${te(n.text || "")}</p>` +
+      (ask ? `<p class="wing-ask"><button id="wingAskHide" data-id="${esc(ask.id)}">Hide</button><b>${ask.until ? "They asked" : "Ask"}:</b> ${te(ask.text)}</p>${ask.more ? `<p>${te(ask.more)}</p>` : ""}` : '<p class="wing-dim">Nobody is asking you for anything.</p>') +
+      ((n.recent || []).length ? `<div class="wing-h">Recent</div><ul class="wing-recent">${n.recent.map((x) => `<li>${te(x)}</li>`).join("")}</ul>` : ""));
   wingAge();
   // turned off or ended before the last lines were summarized: say so
   const end = state.current.transcript.reduce((m, s) => Math.max(m, s.end || s.t), 0);
   const part = !on && w.coveredTo != null && end - w.coveredTo > 5
     ? `<p class="wing-dim">Covers up to ${fmtTime(w.coveredTo)} of ${fmtTime(end)}.</p>` : "";
-  setHtml("wingTldr", w.tldr ? `<div class="wing-h">TLDR</div><p>${esc(w.tldr)}</p>${part}` : "");
+  setHtml("wingTldr", w.tldr ? `<div class="wing-h">TLDR</div><p>${te(w.tldr)}</p>${part}` : "");
   setHtml("wingTopics", w.topics.map((t, i) => {
     const cur = on && i === w.topics.length - 1;
     return `<button class="wing-topic${cur ? " cur" : ""}" data-t="${Number(t.t) || 0}"><span class="ts">${fmtTime(Number(t.t) || 0)}</span>` +
-      `<b>${esc(t.title)}</b> ${esc(t.gist || "")}${t.outcome ? ` <i>→ ${esc(t.outcome)}</i>` : ""}</button>`;
+      `<b>${te(t.title)}</b> ${te(t.gist || "")}${t.outcome ? ` <i>→ ${te(t.outcome)}</i>` : ""}</button>`;
   }).join(""));
   const open = new Set([...$("wingQa").querySelectorAll("details[open]")].map((d) => d.dataset.q));
   setHtml("wingQa", w.qa.length ? '<div class="wing-h">Questions</div>' + w.qa.slice().reverse().map((x) => {
@@ -947,11 +950,38 @@ function renderWingman() {
       : x.state === "checking" ? "quick answer, checking…"
       : x.state === "checked" ? (x.wrong ? "corrected: the quick answer was wrong" : "✓ second look agrees") + (x.searched ? " · searched the web" : " · no web search") : "quick answer, not checked";
     const link = /^https?:\/\//i.test(x.url || "") ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">source</a>` : "";
-    return `<div class="wing-qa"><span class="ts">${fmtTime(x.t)}</span><b>${esc(x.q)}</b><p>${esc(x.a || "…")}</p>` +
-      (x.more ? `<details data-q="${esc(x.q)}"${open.has(x.q) ? " open" : ""}><summary>more</summary>${esc(x.more)}</details>` : "") +
+    return `<div class="wing-qa"><span class="ts">${fmtTime(x.t)}</span><b>${te(x.q)}</b><p>${te(x.a || "…")}</p>` +
+      (x.more ? `<details data-q="${esc(x.q)}"${open.has(x.q) ? " open" : ""}><summary>more</summary>${te(x.more)}</details>` : "") +
       `<span class="wing-note${x.wrong ? " wrong" : ""}">${note}${link}</span></div>`;
   }).join("") : "");
 }
+
+// what a clicked word means
+let wingWord = null;
+function renderWingPop(on) {
+  if (!on) wingWord = null;
+  $("wingPop").classList.toggle("hidden", !wingWord);
+  if (!wingWord) return;
+  const d = (state.current.wingman.defs || []).find((x) => x.key === wingWord.toLowerCase().replace(/\s+/g, " "));
+  const link = d && /^https?:\/\//i.test(d.url || "") ? ` · <a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">source</a>` : "";
+  setHtml("wingPop", `<button id="wingPopClose">✕</button><b>${esc(wingWord)}</b><p>${esc((d && d.text) || (d && d.state === "failed" ? "Couldn't look it up. Click the word to try again." : "Looking it up…"))}</p>` +
+    (d && d.text ? `<span class="wing-note">${d.state === "checked" ? "✓ checked" : d.state === "checking" ? "quick answer, checking…" : "quick answer, not checked"}${link}</span>` : ""));
+}
+$("wingPop").onclick = (ev) => {
+  if (ev.target.id === "wingPopClose") {
+    wingWord = null;
+    renderWingPop(true);
+  }
+};
+$("wingBody").addEventListener("click", (ev) => {
+  const el = ev.target.closest(".term");
+  if (!el) return;
+  ev.stopPropagation(); // a topic around it would jump
+  ev.preventDefault();
+  wingWord = el.textContent;
+  renderWingPop(true);
+  api("POST", "wingman/define", { word: wingWord, around: el.closest("li, .wing-qa, .wing-topic, p").textContent.slice(0, 500) }).catch((e) => toast(e.message));
+}, true);
 
 function wingAge() {
   const w = state.current && state.current.wingman;

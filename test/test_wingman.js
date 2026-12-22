@@ -10,6 +10,7 @@ process.env.SCRIBE_DATA = dir;
 const { ClaudePool, pickAccount, readTokens } = require("../server/claude");
 const { Wingman, calledRe, partialQuestions, parseClock, parseJson } = require("../server/wingman");
 const store = require("../server/store");
+const { splitTerms } = require("../web/terms");
 
 const now = Date.now();
 const H = 3600;
@@ -243,6 +244,7 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   w.tick();
   assert.strictEqual(w.data.ask, null);
 
+  const plain2 = fake.ask;
   // called by name: looked at right away; talking about Austinites isn't that
   w.names = ["Austin Example"];
   w.called = calledRe(w.names);
@@ -255,6 +257,34 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   w.onQuick({ t: 87, who: "them", text: "Okay. Austin what do you think" });
   await until(() => nows().length === n2 + 1 && !w.busy.now, "called by name");
   assert.ok(nows().pop().prompt.includes("called Austin Example"));
+
+  // a tapped word: quick, then checked; a second tap costs nothing
+  let slow;
+  fake.ask = async (o) => {
+    if (!/taps a word/.test(o.system)) return plain2.call(fake, o);
+    sent.push(o);
+    if (!o.web) { o.onText("Quick"); return { text: "Quick meaning.", tokens: 1 }; }
+    await new Promise((r) => (slow = r));
+    return { text: "Right meaning.\nhttps://example.org/sfi", tokens: 1 };
+  };
+  const looking = w.define("SFI", "They will SFI it");
+  await until(() => slow && w.data.defs[0].text === "Quick meaning.", "quick definition");
+  slow();
+  await looking;
+  assert.deepStrictEqual(w.data.defs, [{ key: "sfi", term: "SFI", text: "Right meaning.", state: "checked", url: "https://example.org/sfi" }]);
+  const n3 = sent.length;
+  await w.define("sfi", "");
+  assert.strictEqual(sent.length, n3);
+  fake.ask = async () => { throw new Error("down"); };
+  await w.define("CFI", "");
+  assert.strictEqual(w.data.defs[1].state, "failed");
+  fake.ask = plain2;
+  w.addTerms(["blob", "Blob", "", 4]);
+  assert.deepStrictEqual(w.data.terms, ["blob"]);
+  const marked = (t, l) => splitTerms(t, l).filter((p) => p.term).map((p) => p.text);
+  assert.deepStrictEqual(marked("We SFI EIP-7702 and ERC 4337, OK? MetaMask says two EOAs fit.", []), ["SFI", "EIP-7702", "ERC 4337", "MetaMask", "EOA"]);
+  assert.deepStrictEqual(marked("Finality and state growth (C++).", ["state", "state growth", "c++"]), ["state growth", "C++"]);
+  assert.strictEqual(splitTerms("A <b> SFI", []).map((p) => p.text).join(""), "A <b> SFI");
 
   // the user's own question, with and without a picture
   await w.askOwn("What is slide 2 about?", true);

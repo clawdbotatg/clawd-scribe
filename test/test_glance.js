@@ -20,9 +20,10 @@ function fakeSsh(cmd, args) {
 
 (async () => {
   let looks = 0;
+  let defined = null;
   const g = new Glance({ ssh: "me@there.local", name: "there" }, {
     state: () => ({ title: "Demo", qa: [], topics: [] }),
-    act: { said: async () => "they said hi", look: async () => { looks++; throw new Error("no window"); } },
+    act: { define: async (...a) => { defined = a; }, said: async () => "they said hi", look: async () => { looks++; throw new Error("no window"); } },
     run: fakeSsh,
   });
   const seen = [];
@@ -65,6 +66,10 @@ function fakeSsh(cmd, args) {
   assert.strictEqual(look.status, 500);
   assert.strictEqual((await look.json()).error, "no window");
   assert.strictEqual(looks, 1);
+
+  await fetch(here + "define", { method: "POST", body: JSON.stringify({ word: "SFI", around: "x" }) });
+  assert.deepStrictEqual(defined, ["SFI", "x"]);
+  assert.strictEqual((await fetch(here + "terms.js")).status, 200);
 
   // the connection drops: said so, tried again
   ssh.stderr.write("ssh: Could not resolve hostname there.local\n");

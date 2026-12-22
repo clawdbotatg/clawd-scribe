@@ -17,6 +17,7 @@ const WEB = path.join(__dirname, "..", "web");
 const FILES = {
   "": ["glance.html", "text/html; charset=utf-8"],
   "glance.js": ["glance.js", "text/javascript; charset=utf-8"],
+  "terms.js": ["terms.js", "text/javascript; charset=utf-8"],
   "glance.css": ["glance.css", "text/css; charset=utf-8"],
 };
 const RETRY = 10e3;
@@ -38,7 +39,8 @@ cat >/dev/null
 
 class Glance extends EventEmitter {
   // screen: { ssh: "user@host", name }; state() -> what the page shows;
-  // act: { said(), look(), todo(id, yes), hideAsk(id) }; run = spawn (tests)
+  // act: { said(), look(), todo(id, yes), hideAsk(id),
+  // define(word, around) }; run = spawn (tests)
   constructor(screen, { state, act, run = spawn, flags }) {
     super();
     this.screen = screen;
@@ -168,6 +170,13 @@ class Glance extends EventEmitter {
       if (req.method === "POST" && what === "look") {
         await this.act.look();
         return send(200, "{}");
+      }
+      if (req.method === "POST" && what === "define") {
+        let body = "";
+        for await (const d of req) if ((body += d).length > 5000) throw new Error("too long");
+        const { word, around } = JSON.parse(body);
+        send(200, "{}"); // the answer comes with the live feed
+        return this.act.define(word, around).catch((e) => console.error("[glance] define:", e.message));
       }
       const ask = req.method === "POST" && what.match(/^ask\/(\w+)\/hide$/);
       if (ask) {
