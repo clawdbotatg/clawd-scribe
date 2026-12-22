@@ -77,16 +77,35 @@ function fakeSsh(cmd, args) {
   ssh.emit("close");
   assert.strictEqual(g.status, "failed");
   assert.match(g.error, /^there: ssh: Could not resolve/);
+  // the page's end closing after it must not turn the retry into "closed by hand"
+  const retry = g.timer;
+  page.close();
+  await sleep(50);
+  assert.ok(g.wanted && g.timer === retry && !retry._destroyed && (!g.gone || g.gone._destroyed));
   clearTimeout(g.timer);
   g.connect();
   assert.strictEqual(calls.length, 2);
   assert.notStrictEqual(calls[1].args.find((a) => a.startsWith("127.0.0.1:")), ssh.args.find((a) => a.startsWith("127.0.0.1:")));
 
+  // the page's end first, then the connection: still a retry
+  const url2 = calls[1].script.match(/--app="(http:[^"]+)"/)[1].replace(/:\d+\//, `:${local}/`);
+  const page2 = new WebSocket(url2.replace("http", "ws") + "ws");
+  await new Promise((ok) => page2.on("open", ok));
+  await sleep(20);
+  assert.strictEqual(g.status, "on");
+  page2.close();
+  await sleep(50);
+  assert.ok(g.gone && !g.gone._destroyed, "closed over there: it goes away soon");
+  calls[1].emit("close");
+  assert.ok(g.gone._destroyed && !g.timer._destroyed);
+  clearTimeout(g.timer);
+  g.connect();
+
   // the ✕ over there ends it: connection closed, port closed, no retry
   await fetch(here + "hide", { method: "POST" });
   await sleep(50);
-  assert.ok(calls[1].ended);
-  calls[1].emit("close");
+  assert.ok(calls[2].ended);
+  calls[2].emit("close");
   assert.strictEqual(g.status, "off");
   assert.strictEqual(g.watching(), false);
   await assert.rejects(fetch(here));
@@ -96,9 +115,9 @@ function fakeSsh(cmd, args) {
   const old = g.token;
   await g.show();
   assert.notStrictEqual(g.token, old);
-  assert.strictEqual(calls.length, 3);
+  assert.strictEqual(calls.length, 4);
   g.hide();
-  assert.deepStrictEqual(seen, ["opening", "on", "failed", "off", "opening", "off"]);
+  assert.deepStrictEqual(seen, ["opening", "on", "failed", "on", "failed", "off", "opening", "off"]);
   console.log("glance ok");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

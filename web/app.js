@@ -118,7 +118,7 @@ function renderMeetingList() {
       e.stopPropagation();
       if (!confirm(`Delete "${m.title}"?`)) return;
       await api("DELETE", "meetings/" + m.id);
-      if (notesPending && notesPending.id === m.id) notesPending = null; // nowhere left to save them
+      notesPending.delete(m.id); // nowhere left to save them
       if (state.current && state.current.meta.id === m.id) showEmpty();
       if (searching) await runSearch(state.search);
       await refreshMeetings();
@@ -532,7 +532,7 @@ async function openMeeting(id) {
   const refresh = !!state.current && state.current.meta.id === id;
   if (!refresh) await saveNotesNow();
   const m = await api("GET", "meetings/" + id);
-  const typingNotes = refresh && (notesPending || document.activeElement === $("notes"));
+  const typingNotes = refresh && (notesPending.has(id) || document.activeElement === $("notes"));
   const typingTitle = refresh && document.activeElement === $("title");
   state.current = m;
   state.streamBuf = "";
@@ -542,7 +542,8 @@ async function openMeeting(id) {
   const meta = state.current.meta;
   $("meetingMeta").textContent =
     fmtDate(meta.startedAt) + (meta.durationSec ? " · " + fmtTime(meta.durationSec) : "");
-  if (!typingNotes) $("notes").value = state.current.notes;
+  // notes that couldn't be saved yet are newer than the server's
+  if (!typingNotes) $("notes").value = notesPending.has(id) ? notesPending.get(id) : state.current.notes;
   $("liveBadge").classList.toggle("hidden", meta.id !== state.recordingMeetingId);
   renderTranscript();
   renderSpeakers();
@@ -740,30 +741,42 @@ setInterval(() => {
 
 // --- notes autosave ---
 let saveTimer = null;
-let notesPending = null; // { id, notes } typed but not saved yet
+const notesPending = new Map(); // meeting id -> notes typed but not saved yet
+let notesSaving = null;
 $("notes").addEventListener("input", () => {
   if (!state.current) return;
   $("saveState").textContent = "…";
-  notesPending = { id: state.current.meta.id, notes: $("notes").value };
+  notesPending.set(state.current.meta.id, $("notes").value);
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNotesNow, 600);
 });
-async function saveNotesNow() {
+// One save at a time, so an older one can't land on top of a newer one.
+function saveNotesNow() {
   clearTimeout(saveTimer);
-  const p = notesPending;
-  if (!p) return;
-  try {
-    await api("PUT", `meetings/${p.id}/notes`, { notes: p.notes });
-  } catch (e) {
+  notesSaving = (notesSaving || Promise.resolve()).then(savePendingNotes);
+  return notesSaving;
+}
+async function savePendingNotes() {
+  let saved = false;
+  let failed = false;
+  for (const [id, notes] of [...notesPending]) {
+    try {
+      await api("PUT", `meetings/${id}/notes`, { notes });
+      if (notesPending.get(id) === notes) notesPending.delete(id); // else more was typed meanwhile
+      saved = true;
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) {
     $("saveState").textContent = "not saved";
     // the daemon may be restarting: keep trying until it takes them
-    if (notesPending === p) saveTimer = setTimeout(saveNotesNow, 3000);
-    return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNotesNow, 3000);
+  } else if (saved && !notesPending.size) {
+    $("saveState").textContent = "saved";
+    setTimeout(() => { if (!notesPending.size) $("saveState").textContent = ""; }, 1500);
   }
-  if (notesPending !== p) return; // more was typed meanwhile
-  notesPending = null;
-  $("saveState").textContent = "saved";
-  setTimeout(() => { if (!notesPending) $("saveState").textContent = ""; }, 1500);
 }
 
 // --- title edit ---
@@ -855,10 +868,10 @@ function setHtml(id, html) {
 
 // live = the server's word on what is on now ({ meetingId, data } or null)
 function syncWingman(live) {
+  state.wingScreen = live ? live.screen : null; // can arrive before the meeting is open
   if (!state.current) return;
   if (live && live.meetingId === state.current.meta.id) state.current.wingman = live.data;
   else if (state.current.wingman) state.current.wingman.on = false;
-  state.wingScreen = live ? live.screen : null;
   renderWingman();
 }
 
@@ -978,7 +991,7 @@ function renderWingPop(on) {
   setHtml("wingPop", `<button id="wingPopClose">✕</button><b>${esc(wingWord)}</b><p>${esc((d && d.text) || (d && d.state === "failed" ? "Couldn't look it up. Click the word to try again." : "Looking it up…"))}</p>` +
     (wingMore && d ? `<p>${esc(d.more || (d.moreState === "failed" ? "Couldn't get more. Click again." : "…"))}</p>` : "") +
     (d && d.text && (!wingMore || d.moreState === "failed") ? '<button id="wingPopSay">Say more…</button> ' : "") +
-    (d && d.text ? `<span class="wing-note">${d.state === "checked" ? "✓ checked" : d.state === "checking" ? "quick answer, checking…" : "quick answer, not checked"}${link}</span>` : ""));
+    (d && d.text ? `<span class="wing-note">${d.state === "checked" ? (d.searched ? "✓ checked on the web" : "✓ second look") : d.state === "checking" ? "quick answer, checking…" : "quick answer, not checked"}${link}</span>` : ""));
 }
 $("wingPop").onclick = (ev) => {
   if (ev.target.id === "wingPopClose") {

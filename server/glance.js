@@ -76,13 +76,16 @@ class Glance extends EventEmitter {
     this.wss.on("error", () => {}); // reported by the server's own handler
     this.wss.on("connection", (sock) => {
       clearTimeout(this.timer);
+      clearTimeout(this.gone);
+      const via = this.ssh;
       this.set("on");
       sock.on("error", () => {});
       sock.send(JSON.stringify(this.state()));
       sock.on("close", () => {
-        if (this.server !== server || this.watching()) return;
-        clearTimeout(this.timer);
-        this.timer = setTimeout(() => this.hide(), GONE);
+        // closed with its connection: that is being retried, nobody closed it
+        if (this.server !== server || !via || this.ssh !== via || this.watching()) return;
+        clearTimeout(this.gone);
+        this.gone = setTimeout(() => this.hide(), GONE);
       });
     });
     try {
@@ -111,6 +114,7 @@ class Glance extends EventEmitter {
       if (this.ssh !== ssh) return; // hidden on purpose
       this.ssh = null;
       clearTimeout(this.timer);
+      clearTimeout(this.gone);
       this.set("failed", `${this.info().name}: ${why.trim().split("\n").pop().slice(0, 200) || "connection ended"}`);
       this.timer = setTimeout(() => this.connect(), RETRY);
     };
@@ -130,6 +134,7 @@ class Glance extends EventEmitter {
   hide() {
     this.wanted = false;
     clearTimeout(this.timer);
+    clearTimeout(this.gone);
     const { ssh, server, wss } = this;
     this.ssh = this.server = this.wss = null;
     if (ssh) {

@@ -267,13 +267,13 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
     sent.push(o);
     if (!o.web) { o.onText("Quick"); return { text: "Quick meaning.", tokens: 1 }; }
     await new Promise((r) => (slow = r));
-    return { text: "Right meaning.\nhttps://example.org/sfi", tokens: 1 };
+    return { text: "Right meaning.\nhttps://example.org/sfi", tokens: 1, searched: true };
   };
   const looking = w.define("SFI", "They will SFI it");
   await until(() => slow && w.data.defs[0].text === "Quick meaning.", "quick definition");
   slow();
   await looking;
-  assert.deepStrictEqual(w.data.defs, [{ key: "sfi", term: "SFI", text: "Right meaning.", state: "checked", url: "https://example.org/sfi" }]);
+  assert.deepStrictEqual(w.data.defs, [{ key: "sfi", term: "SFI", text: "Right meaning.", state: "checked", url: "https://example.org/sfi", searched: true }]);
   let n3 = sent.length;
   await w.define("sfi", "");
   assert.strictEqual(sent.length, n3);
@@ -331,8 +331,37 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   await assert.rejects(w.answerTodo("nope", true), /gone/);
   fake.ask = plain;
 
+  // a renamed user is still "Me" to the prompts
+  store.saveMeta({ ...store.getMeta(m.id), speakers: { me: "Sam" } });
+  assert.match(w.lines([{ t: 1, who: "me", text: "hi" }]), /Me \(Sam\): hi/);
+
+  // off and on again while a to-do is being added and a question is open: the
+  // new one gets the result, the old one saves nothing more
+  let added1;
+  w.addTodo = () => new Promise((r) => (added1 = r));
+  ann.state = "offered";
+  const adding = w.answerTodo(ann.id, true);
+  fake.ask = () => new Promise((r, bad) => setTimeout(() => bad(new Error("stopped")), 30));
+  const asking = assert.rejects(w.askOwn("Still there?", false));
+  await until(() => w.data.qa.some((x) => x.state === "asking"), "own question asked");
+
   // off means off
+  let offs = 0;
+  w.on("off", () => offs++);
   w.stop();
+  assert.strictEqual(offs, 1);
+  const next = new Wingman(m.id, { wingman: { fast: "F", smart: "S" } }, { store, pool: { stop() {}, ask: () => new Promise(() => {}) }, flush: async () => {}, watched: () => false });
+  w.live = () => next;
+  next.on_ = true;
+  next.push();
+  added1();
+  await adding;
+  await asking;
+  const kept = JSON.parse(store.readText(m.id, "wingman.json"));
+  assert.deepStrictEqual([kept.on, kept.todos.find((x) => x.id === ann.id).state, kept.qa.at(-1).state], [true, "added", "failed"]);
+  next.on_ = false;
+  w.push();
+  fake.ask = plain;
   assert.strictEqual(fake.stopped, 1);
   const n = sent.length;
   w.onSegment(seg(90, "Private."));
@@ -349,7 +378,15 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   assert.ok(again.tokens > 0);
   const waiting = store.getTranscript(m.id).filter((s) => !again.mapped.has(require("crypto").createHash("sha1").update(`${s.t}|${s.who}|${s.text}`).digest("hex").slice(0, 12))).map((s) => s.text);
   assert.ok(waiting.includes("Same second, other channel.") && !waiting.includes("Two roles."));
+  // the token limit turns everything off, not only itself
+  again.on_ = true;
   again.tokens = 5e6;
+  again.pool.ask = async () => ({ text: "x", tokens: 1 });
+  let limit = null;
+  again.on("off", () => (limit = again.data.error));
+  await again.ask("S", "s", "p");
+  assert.match(limit, /token limit/);
+  assert.strictEqual(again.on_, false);
   assert.throws(() => again.start(), /token limit/);
 
   fs.rmSync(dir, { recursive: true, force: true });

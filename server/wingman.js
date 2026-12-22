@@ -134,8 +134,9 @@ const segHash = (s) => crypto.createHash("sha1").update(segKey(s)).digest("hex")
 class Wingman extends EventEmitter {
   // deps: store; pool.ask/stop; flush() transcribes audio still waiting;
   // watched() = is any page showing this; addTodo(text) puts one on the user's
-  // list (none: no to-dos are looked for)
-  constructor(meetingId, config, { store, pool, flush, watched, look, addTodo }) {
+  // list (none: no to-dos are looked for); live() = the Wingman that is on now,
+  // which may be a later one than this
+  constructor(meetingId, config, { store, pool, flush, watched, look, addTodo, live }) {
     super();
     this.id = meetingId;
     this.models = config.wingman;
@@ -147,6 +148,7 @@ class Wingman extends EventEmitter {
     this.watched = watched;
     this.look = look; // -> JPEG of the meeting window
     this.addTodo = addTodo;
+    this.live = live || (() => null);
     this.on_ = false;
     this.busy = {};
     this.tokens = 0; // for the whole call, however often it is turned off and on
@@ -175,8 +177,7 @@ class Wingman extends EventEmitter {
         this.mapped = new Set(mapped || []);
         this.data = { ...this.data, ...data, ask: null, on: true, error: null };
       }
-      for (const x of this.data.qa) if (x.state !== "checked" && !x.mine) x.state = "quick-only";
-      this.settleDefs();
+      this.settle();
     } catch {}
   }
 
@@ -198,13 +199,24 @@ class Wingman extends EventEmitter {
     clearInterval(this.timer);
     this.pool.stop();
     this.data.on = false;
-    for (const x of this.data.qa) if (x.state === "checking") x.state = "quick-only";
-    this.settleDefs();
+    this.settle();
     this.push();
+    this.emit("off"); // it can turn itself off: the rest must follow
   }
 
-  // lookups cut off halfway: keep what there is, drop the empty ones
-  settleDefs() {
+  // Turned off and on again in the same call: the new one owns what is saved
+  // and shown, and this one must not write over it.
+  later() {
+    const w = this.live();
+    return w && w !== this && w.id === this.id ? w : null;
+  }
+
+  // Cut off halfway: keep what there is, drop the empty ones.
+  settle() {
+    for (const x of this.data.qa) {
+      if (x.state === "checking") x.state = "quick-only";
+      if (x.state === "asking") Object.assign(x, { state: "failed", a: x.a || "No answer: Wingman was turned off" });
+    }
     this.data.defs = this.data.defs.filter((d) => d.text && d.state !== "failed");
     for (const d of this.data.defs) {
       if (d.state !== "checked") d.state = "quick-only";
@@ -304,9 +316,8 @@ class Wingman extends EventEmitter {
     if (!this.on_) throw new Error("wingman is off");
     if (model === this.models.smart) this.tokens += r.tokens || 0;
     if (this.tokens > MAX_TOKENS) {
-      this.stop();
       this.data.error = "Turned off: this call reached its token limit.";
-      this.push();
+      this.stop();
     }
     return r;
   }
@@ -319,7 +330,9 @@ class Wingman extends EventEmitter {
 
   lines(segs) {
     const speakers = this.store.getMeta(this.id).speakers || {};
-    return segs.map((s) => `[${clock(s.t)}] ${speakerLabel(s, speakers) || "Them"}: ${s.text}`).join("\n");
+    // the prompts know the user as "Me", whatever their chip was renamed to
+    const who = (s) => (s.who === "me" ? "Me" + (speakers.me ? ` (${speakers.me})` : "") : speakerLabel(s, speakers) || "Them");
+    return segs.map((s) => `[${clock(s.t)}] ${who(s)}: ${s.text}`).join("\n");
   }
 
   recent(sec) {
@@ -394,12 +407,12 @@ class Wingman extends EventEmitter {
       def.text = t.trim().slice(0, 600);
       this.emit("update", this.data);
     } }).then((t) => { if (def.state === "checking" && !/^\s*\?/.test(t)) def.text = t.trim().slice(0, 600) || def.text; });
-    const careful = this.reply(this.models.smart, DEFINE_SYS + DEFINE_WEB, prompt, { web: true, timeoutMs: 45000 }).then(({ text }) => {
+    const careful = this.reply(this.models.smart, DEFINE_SYS + DEFINE_WEB, prompt, { web: true, timeoutMs: 45000 }).then(({ text, searched }) => {
       const lines = text.trim().split("\n");
       const url = /^https?:\/\/\S+$/i.test(lines[lines.length - 1].trim()) ? lines.pop().trim() : null;
       const body = lines.join("\n").trim().slice(0, 800);
       if (!body) throw new Error("empty definition");
-      Object.assign(def, { text: body, url, state: "checked" });
+      Object.assign(def, { text: body, url, searched: searched === true, state: "checked" });
       this.push();
     });
     const [q, c] = await Promise.allSettled([quick, careful]);
@@ -425,7 +438,7 @@ class Wingman extends EventEmitter {
     const def = this.data.defs.find((d) => d.key === key);
     if (!def || !def.text || ["asking", "done"].includes(def.moreState)) return;
     def.moreState = "asking";
-    const web = !!def.url; // the short one needed a search; the rest is quicker without
+    const web = !!def.searched; // the short one needed a search; the rest is quicker without
     def.more = null;
     this.push();
     try {
@@ -541,17 +554,20 @@ class Wingman extends EventEmitter {
     x.state = yes ? "adding" : "no";
     this.push();
     if (!yes) return;
+    // Wingman may have been turned off and on meanwhile: the new one has the list
+    const done = (state, ms) => {
+      const w = this.later() || this;
+      const y = w.data.todos.find((z) => z.id === id);
+      if (y) Object.assign(y, { state, until: Date.now() + ms });
+      w.push();
+    };
     try {
       await this.addTodo(x.text);
-      x.state = "added";
-      x.until = Date.now() + 4000;
     } catch (e) {
-      x.state = "offered"; // to try again
-      x.until = Date.now() + TODO_SHOWN;
+      done("offered", TODO_SHOWN); // to try again
       throw e;
-    } finally {
-      this.push();
     }
+    done("added", 4000);
   }
 
   async spot() {
@@ -639,6 +655,7 @@ class Wingman extends EventEmitter {
     const typed = str(text, 600);
     if (!typed && !look) throw new Error("type a question first");
     const image = look ? await this.look() : null;
+    if (!this.on_) throw new Error("wingman is off");
     const last = this.recent(1).pop();
     const q = typed || "What's on the screen?";
     const item = { t: last ? last.t : 0, q, a: null, state: "asking", url: null, mine: true, look: !!look };
@@ -662,7 +679,7 @@ class Wingman extends EventEmitter {
       item.a = item.a || "No answer: " + e.message;
       throw e;
     } finally {
-      this.push();
+      if (!this.later()) this.push();
     }
   }
 

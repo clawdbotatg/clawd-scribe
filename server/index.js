@@ -475,15 +475,17 @@ function startWingman(meetingId) {
     flush: () => Promise.race([rec.flushNow(), new Promise((r) => setTimeout(r, 8000))]),
     look: () => {
       if (!watcher || !watcher.watching) throw new Error("no meeting window in view (is the call's tab in front?)");
-      return meetingPicture(config.watcher.patterns, watcher.lastFrameJpg);
+      return meetingPicture(config.watcher.patterns);
     },
     addTodo: Array.isArray(config.wingman.todoCommand) && config.wingman.todoCommand.length ? addTodo : null,
+    live: () => (wingman && wingman.on_ ? wingman : null),
     watched: () => (glance && glance.watching()) || wssList.some((wss) => [...wss.clients].some((c) => c.readyState === 1 && !c.pageHidden)),
   });
   w.on("update", (data) => {
     broadcast({ type: "wingman", meetingId: id, data });
     if (glance) glance.push();
   });
+  w.on("off", () => { if (wingman === w) stopWingman(); }); // the token limit
   w.start();
   wingman = w;
   startGlance(w);
@@ -495,7 +497,10 @@ function addTodo(text) {
   const [cmd, ...args] = config.wingman.todoCommand;
   return new Promise((resolve, reject) => {
     execFile(cmd, [...args, text], { timeout: 20e3, env: { ...process.env, TODO_VIA: "clawd-scribe" } }, (e, out, err) => {
-      if (!e) return resolve();
+      if (!e) {
+        if (String(err).trim()) console.error("[wingman] to-do added, but:", String(err).trim().slice(0, 200));
+        return resolve();
+      }
       console.error("[wingman] to-do:", String(err || e.message).trim().slice(0, 200));
       reject(new Error("couldn't add the to-do, try again"));
     });

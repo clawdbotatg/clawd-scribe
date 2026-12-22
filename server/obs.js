@@ -39,12 +39,15 @@ function obsSettings(file = OBS_CONFIG) {
 }
 const obsInstalled = () => fs.existsSync(OBS_CONFIG);
 
+// The title says it is a call, not just an open app or a page with "meet" in it.
+const isCall = (w) => /^meet\s*[-–—]\s|\|\s*jitsi meet\b|\bzoom (meeting|webinar)\b/i.test(w.title);
+
 // Which window is the call. A meeting app that is merely open (a Teams chat,
 // Zoom's home window) must not beat a call running in the browser, so signs of
 // a call count first: its title, then Chrome's 🔊, then the usual score.
 function pickMeeting(candidates) {
   const rank = (c) => [
-    /^meet\s*[-–—]\s|\|\s*jitsi meet\b|\bzoom (meeting|webinar)\b/i.test(c.title) ? 1 : 0,
+    isCall(c) ? 1 : 0,
     c.title.includes("🔊") ? 1 : 0,
     c.score, c.area,
   ];
@@ -58,8 +61,8 @@ function lookAtWindows(patterns) {
     execFile(BIN, [JSON.stringify({ patterns, find: true })], { timeout: 6000 }, (e, out, err) => {
       try {
         if (!e) {
-          const { candidates, windows } = JSON.parse(out);
-          return resolve({ meeting: pickMeeting(candidates), windows });
+          const { candidates, windows, byId } = JSON.parse(out);
+          return resolve({ meeting: pickMeeting(candidates), candidates, windows, byId });
         }
       } catch {}
       console.error("[obs] window lookup failed:", String(err || (e && e.message) || out).trim().slice(0, 200));
@@ -251,4 +254,4 @@ function setupTeleprompter(config) {
   return running;
 }
 
-module.exports = { setupTeleprompter, setup, connect, pickMeeting, obsInstalled, projectorUp, layout };
+module.exports = { BIN, isCall, lookAtWindows, setupTeleprompter, setup, connect, pickMeeting, obsInstalled, projectorUp, layout };

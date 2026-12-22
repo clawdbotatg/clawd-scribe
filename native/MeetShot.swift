@@ -1,9 +1,11 @@
 // One full-size picture of the meeting window, as JPEG on stdout. Used by
 // Claude Wingman's "Look at the screen" (server/screen.js): the frames
 // MeetWatch streams are too small to read slides from.
-// Usage: meetshot '{"patterns":["meet","zoom"]}'   exit 2 = no meeting window
-// With "find":true it takes no picture and prints JSON for server/obs.js: the
-// windows that could be the meeting, and every window on screen, front to back.
+// Usage: meetshot '{"find":true,"patterns":["meet","zoom"]}'  no picture, prints
+// JSON: the windows that could be the meeting, and every window on screen, front
+// to back. server/obs.js picks the call from those.
+// Then: meetshot '{"id":123,"title":"Meet - x"}'  the picture of that window, and
+// only while it still has that title (another tab in front = exit 2).
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -11,11 +13,15 @@ import ScreenCaptureKit
 
 var patterns = ["meet", "zoom", "teams", "webex"]
 var find = false
+var id = 0
+var title = ""
 if CommandLine.arguments.count > 1,
    let d = CommandLine.arguments[1].data(using: .utf8),
    let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
     if let p = o["patterns"] as? [String], !p.isEmpty { patterns = p.map { $0.lowercased() } }
     find = o["find"] as? Bool ?? false
+    id = o["id"] as? Int ?? 0
+    title = o["title"] as? String ?? ""
 }
 
 func fail(_ code: Int32, _ why: String) -> Never {
@@ -47,7 +53,7 @@ func printWindows(_ all: [SCWindow]) -> Never {
         return ["app": w[kCGWindowOwnerName as String] as? String ?? "", "title": w[kCGWindowName as String] as? String ?? "",
                 "x": r.minX, "y": r.minY, "w": r.width, "h": r.height]
     }
-    let out: [String: Any] = ["windows": windows, "candidates": candidates]
+    let out: [String: Any] = ["windows": windows, "candidates": candidates, "byId": true]
     guard let d = try? JSONSerialization.data(withJSONObject: out) else { fail(1, "JSON failed") }
     FileHandle.standardOutput.write(d)
     exit(0)
@@ -58,10 +64,9 @@ Task {
     do {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         if find { printWindows(content.windows) }
-        let found = content.windows.map { ($0, score($0)) }.filter { $0.1 >= 2 }
-        guard let win = found.max(by: {
-            ($0.1, $0.0.frame.width * $0.0.frame.height) < ($1.1, $1.0.frame.width * $1.0.frame.height)
-        })?.0 else { fail(2, "no meeting window") }
+        guard id != 0, !title.isEmpty,
+              let win = content.windows.first(where: { Int($0.windowID) == id && $0.title == title })
+        else { fail(2, "that window is gone") }
         let cfg = SCStreamConfiguration()
         let scale = min(2.0, 2000.0 / max(win.frame.width, win.frame.height))
         cfg.width = Int(win.frame.width * scale)

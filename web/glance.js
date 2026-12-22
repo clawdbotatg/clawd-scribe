@@ -33,7 +33,7 @@ function note(x) {
   if (x.state !== "checked") return "quick answer, not checked";
   let from = "";
   try { from = x.url ? " · " + new URL(x.url).hostname.replace(/^www\./, "") : ""; } catch {}
-  return (x.wrong ? "corrected: the first answer was wrong" : "✓ checked") + from;
+  return (x.wrong ? "corrected: the first answer was wrong" : "✓ second look agrees") + (x.searched ? " · searched the web" : " · no web search") + from;
 }
 
 // Each question keeps its own node, redrawn only when it changed.
@@ -130,7 +130,7 @@ function drawPop() {
   $("popSay").hidden = !d || !d.text || d.state === "failed" || (sayMore && d.moreState !== "failed");
   let from = "";
   try { from = d && d.url ? " · " + new URL(d.url).hostname.replace(/^www\./, "") : ""; } catch {}
-  set("popNote", !d || !d.text ? "" : d.state === "checked" ? "✓ checked" + from : d.state === "checking" ? "quick answer, checking…" : "quick answer, not checked");
+  set("popNote", !d || !d.text ? "" : d.state === "checked" ? (d.searched ? "✓ checked on the web" : "✓ second look") + from : d.state === "checking" ? "quick answer, checking…" : "quick answer, not checked");
 }
 // a drag, or a tap that stops a gliding list, is not a tap on a word
 let down = null;
