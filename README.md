@@ -119,12 +119,15 @@ when the call ends. While it is on you get:
 - **Now**: what is being discussed, and what is being asked of you (about every 30 s)
 - **TLDR and topics** for the whole call (about every 3 min); click one to jump there
 - **What did they just say?** on demand
+- **Ask** anything about the call, or press **Look at the screen** to have Claude read
+  the slides in the meeting window (with your question, if you typed one)
 - **Questions**: when someone asks something that can be looked up, Haiku answers at
   once, then Opus checks it with a web search and corrects it if needed
 
 **What leaves your machine while it is on:** the transcript text, including what the
 others say and the call so far, plus the call's title and invitees' names, go to
-Claude; looked-up questions go to web search. Audio is never sent.
+Claude; looked-up questions go to web search. **Look at the screen** also sends one
+picture of the meeting window, each time you press it. Audio is never sent.
 
 It runs the `claude` CLI on your own subscription. Put one `claude setup-token` per
 plan in a private file as `CLAUDE_TOKEN_<NAME>=…` lines and set its path as

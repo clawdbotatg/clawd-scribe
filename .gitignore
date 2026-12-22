@@ -3,6 +3,7 @@ data/
 native/audiocap
 native/meetwatch
 native/calpeek
+native/meetshot
 .DS_Store
 ios/build/
 ios/*.xcodeproj/

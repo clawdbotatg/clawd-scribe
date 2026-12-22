@@ -99,6 +99,7 @@ class ClaudePool {
     this.checkedAt = 0;
     this.running = new Set();
     this.stopped = false;
+    this.missingWait = 1500;
     this.accounts = readTokens(cfg.tokensFile);
   }
 
@@ -137,7 +138,12 @@ class ClaudePool {
         console.error(`[wingman] using plan ${acct.name}`);
         this.current = acct.name;
       }
-      const r = await this.run(acct, opts);
+      let r = await this.run(acct, opts);
+      // An update by another session takes `claude` away for a few seconds.
+      for (let n = 0; r.missing && n < 5 && !this.stopped; n++) {
+        await new Promise((ok) => setTimeout(ok, this.missingWait));
+        if (!this.stopped) r = await this.run(acct, opts);
+      }
       if (r.ok) return r;
       if (r.kind === "full") acct.walledUntil = r.resetsAt ? r.resetsAt * 1000 : Date.now() + 10 * 60e3;
       else if (r.kind === "auth") acct.dead = true;
@@ -147,18 +153,21 @@ class ClaudePool {
     throw new Error("no Claude plan has room left");
   }
 
+  // image: a JPEG Buffer to look at
   // onText(all text so far): called as the reply is written
-  run(acct, { model, system, prompt, web = false, timeoutMs = 45000, onText }) {
+  run(acct, { model, system, prompt, web = false, timeoutMs = 45000, onText, image }) {
     fs.mkdirSync(this.home, { recursive: true });
     const env = {};
     for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|ANTHROPIC)/.test(k)) env[k] = v;
     env.CLAUDE_CONFIG_DIR = this.home;
     env.CLAUDE_CODE_OAUTH_TOKEN = acct.token;
+    env.DISABLE_AUTOUPDATER = "1"; // never swap the CLI in the middle of a call
     const tools = web ? ["--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"] : ["--tools", ""];
     const args = [
       "-p", "--model", model, "--effort", "low", "--system-prompt", system, ...tools,
       "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence",
       "--output-format", "stream-json", "--verbose", ...(onText ? ["--include-partial-messages"] : []),
+      ...(image ? ["--input-format", "stream-json"] : []),
     ];
     return new Promise((resolve) => {
       const proc = spawn(this.bin, args, { env, cwd: this.home });
@@ -190,9 +199,18 @@ class ClaudePool {
       });
       proc.stderr.on("data", (d) => (err += d));
       proc.stdin.on("error", () => {}); // it died before reading; "close" reports it
-      proc.on("error", (e) => finish({ ok: false, error: e.message }));
+      proc.on("error", (e) => finish({ ok: false, missing: e.code === "ENOENT", error: e.message }));
       proc.on("close", (code, signal) => finish(this.read(acct, out, err, signal)));
-      proc.stdin.end(prompt);
+      proc.stdin.end(!image ? prompt : JSON.stringify({
+        type: "user",
+        message: {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: "image/jpeg", data: image.toString("base64") } },
+            { type: "text", text: prompt },
+          ],
+        },
+      }) + "\n");
     });
   }
 

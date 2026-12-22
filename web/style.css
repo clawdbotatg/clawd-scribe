@@ -273,7 +273,11 @@ button.record:hover { filter: brightness(1.1); }
 .wing-note { font-size: 12px; }
 .wing-note.wrong, #wingError { color: var(--red); }
 .wing-note a { color: inherit; }
-#wingSaid { font-size: 12px; padding: 4px 12px; margin: 2px 0; }
+#wingActs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+#wingActs button { font-size: 12px; padding: 4px 12px; }
+#wingAsk { flex: 1 1 100%; font: inherit; color: var(--text); background: #fffaf0; border: 1px solid #d9b84a; border-radius: 8px; padding: 6px 10px; }
+.wing-qa details { font-size: 13px; margin-bottom: 4px; }
+.wing-qa summary { cursor: pointer; color: #75684f; font-size: 12px; }
 #wingSaidOut { border-left: 3px solid #e1ad01; padding-left: 9px; margin: 6px 0; }
 .wing-topic { display: block; width: 100%; text-align: left; background: none; border: none; border-left: 3px solid transparent; border-radius: 0; padding: 3px 0 3px 7px; }
 .wing-topic:hover { background: #f3e5b0; }

@@ -15,6 +15,7 @@ const { Recorder } = require("./recorder");
 const { generateNotes } = require("./summarize");
 const { ClaudePool, readTokens } = require("./claude");
 const { Wingman } = require("./wingman");
+const { meetingPicture } = require("./screen");
 const { sttInstalled } = require("./transcribe");
 const { diarizeMeeting, modelsAvailable } = require("./diarize");
 const phoneImport = require("./import");
@@ -469,6 +470,10 @@ function startWingman(meetingId) {
     pool,
     // a transcription backlog must not hang the button
     flush: () => Promise.race([rec.flushNow(), new Promise((r) => setTimeout(r, 8000))]),
+    look: () => {
+      if (!watcher || !watcher.watching) throw new Error("no meeting window in view (is the call's tab in front?)");
+      return meetingPicture(config.watcher.patterns, watcher.lastFrameJpg);
+    },
     watched: () => wssList.some((wss) => [...wss.clients].some((c) => c.readyState === 1 && !c.pageHidden)),
   });
   w.on("update", (data) => broadcast({ type: "wingman", meetingId: id, data }));
@@ -697,6 +702,8 @@ async function handle(req, res) {
         return json(res, 200, (await stopRecording()) || {});
       }
       // POST /api/wingman  { on, meetingId }  turn it on/off for this recording
+      // POST /api/wingman/ask   { q, look }  the user's own question; look = with
+      //                                  a picture of the meeting window
       // POST /api/wingman/said           "what did they just say?"
       if (req.method === "POST" && parts[1] === "wingman") {
         const allowed = config.wingman.allowLan || fromThisMac(req);
@@ -707,6 +714,12 @@ async function handle(req, res) {
           return json(res, 200, { text: await wingman.said() });
         }
         const body = await readBody(req);
+        if (parts[2] === "ask") {
+          if (!allowed) return refuse();
+          if (!wingman || !wingman.on_) return json(res, 409, { error: "Wingman is off" });
+          await wingman.askOwn(body.q, body.look === true);
+          return json(res, 200, { ok: true });
+        }
         if (body.on === true) {
           if (!allowed) return refuse();
           startWingman(body.meetingId);

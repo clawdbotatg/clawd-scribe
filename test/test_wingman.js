@@ -103,6 +103,14 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   await assert.rejects(pending, /stopped/);
   assert.strictEqual(fs.readFileSync(log, "utf8").length, before);
 
+  // `claude` gone for a moment (it updates itself): waited out, not an error
+  const away = new ClaudePool({ tokensFile: tokens, claudeBin: path.join(dir, "claude-new") }, dir, {
+    usage: async (t) => ({ dead: false, windows: { "7d": { used: 0.1, reset: at(t === "t3" ? 1 : 50) } } }),
+  });
+  away.missingWait = 60;
+  setTimeout(() => fs.symlinkSync(bin, path.join(dir, "claude-new")), 90);
+  assert.strictEqual((await away.ask({ model: "m", system: "s", prompt: "x" })).text, "hello");
+
   // web use is read from what it did, not from what it says
   const used = (name) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name }] } }) + "\n" +
     JSON.stringify({ type: "result", result: "ok" });
@@ -147,7 +155,7 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
       return { text: JSON.stringify(j), tokens: 1 };
     },
   };
-  const w = new Wingman(m.id, { wingman: { fast: "F", smart: "S" } }, { store, pool: fake, flush: async () => {}, watched: () => true });
+  const w = new Wingman(m.id, { wingman: { fast: "F", smart: "S" } }, { store, pool: fake, flush: async () => {}, watched: () => true, look: async () => Buffer.from("jpeg") });
   w.start();
   await until(() => w.data.topics.length && w.data.now, "first passes");
   assert.ok(sent.some((o) => o.prompt.includes("We start with the budget")), "turned on mid-call: the earlier part is covered");
@@ -188,7 +196,7 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   const settle = sent.find((o) => /^Settle/.test(o.system));
   assert.ok(settle.prompt.includes("quick") && settle.prompt.includes("careful"));
   const search = sent.find((o) => o.web);
-  assert.ok(!search.prompt.includes("budget"), "the web agent sees the question, not the call");
+  assert.ok(search.prompt.includes("Hiring") && !search.prompt.includes("We start with the budget"), "the web agent gets the topic and last lines, not the whole call");
   assert.strictEqual(sent.filter((o) => o.web).length, 1);
   w.onSegment(seg(80, "Yes, 1271."));
   await until(() => !w.busy.spot && !w.toSpot.length, "second look");
@@ -208,6 +216,24 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   assert.ok(!w.toMap.some((s) => /nonce/.test(s.text)));
   assert.ok(!store.getTranscript(m.id).some((s) => /nonce/.test(s.text)));
 
+  // somebody asks the user something: the "now" line doesn't wait its 25 s
+  const nows = () => sent.filter((o) => /glance at a panel/.test(o.system));
+  const n1 = nows().length;
+  w.lastNow = Date.now() - 9000;
+  w.newForNow = false;
+  w.onQuick({ t: 85, who: "them", text: "Can you send the login by Friday" });
+  await until(() => nows().length === n1 + 1 && !w.busy.now, "ask picked up early");
+  assert.ok(nows().pop().prompt.includes("login by Friday"));
+
+  // the user's own question, with and without a picture
+  await w.askOwn("What is slide 2 about?", true);
+  const own = w.data.qa[w.data.qa.length - 1];
+  assert.deepStrictEqual([own.q, own.a, own.state, own.look], ["What is slide 2 about?", "they said hi", "asked", true]);
+  assert.strictEqual(String(sent[sent.length - 1].image), "jpeg");
+  await w.askOwn("And the budget?", false);
+  assert.strictEqual(sent[sent.length - 1].image, null);
+  await assert.rejects(w.askOwn("  ", false), /type a question/);
+
   // off means off
   w.stop();
   assert.strictEqual(fake.stopped, 1);
@@ -226,7 +252,7 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   assert.ok(again.tokens > 0);
   const waiting = store.getTranscript(m.id).filter((s) => !again.mapped.has(require("crypto").createHash("sha1").update(`${s.t}|${s.who}|${s.text}`).digest("hex").slice(0, 12))).map((s) => s.text);
   assert.ok(waiting.includes("Same second, other channel.") && !waiting.includes("Two roles."));
-  again.tokens = 3e6;
+  again.tokens = 5e6;
   assert.throws(() => again.start(), /token limit/);
 
   fs.rmSync(dir, { recursive: true, force: true });

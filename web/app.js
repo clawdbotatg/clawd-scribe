@@ -859,7 +859,7 @@ function renderWingman() {
   $("wingLabel").textContent = on ? "● Sending transcript to Claude" : live ? "" : "Claude Wingman";
   $("wingLabel").classList.toggle("on", on);
   $("wingBody").classList.toggle("hidden", !on && !has);
-  $("wingSaid").classList.toggle("hidden", !on);
+  $("wingActs").classList.toggle("hidden", !on);
   if (!w) return;
   $("wingError").classList.toggle("hidden", !w.error);
   $("wingError").textContent = w.error ? "Claude: " + w.error : "";
@@ -879,11 +879,14 @@ function renderWingman() {
     return `<button class="wing-topic${cur ? " cur" : ""}" data-t="${Number(t.t) || 0}"><span class="ts">${fmtTime(Number(t.t) || 0)}</span>` +
       `<b>${esc(t.title)}</b> ${esc(t.gist || "")}${t.outcome ? ` <i>→ ${esc(t.outcome)}</i>` : ""}</button>`;
   }).join(""));
+  const open = new Set([...$("wingQa").querySelectorAll("details[open]")].map((d) => d.dataset.q));
   setHtml("wingQa", w.qa.length ? '<div class="wing-h">Questions</div>' + w.qa.slice().reverse().map((x) => {
-    const note = x.state === "checking" ? "quick answer, checking…"
+    const note = x.mine ? (x.state === "asking" ? (x.look ? "looking…" : "thinking…") : "you asked" + (x.look ? " · looked at the screen" : "") + (x.searched ? " · searched the web" : ""))
+      : x.state === "checking" ? "quick answer, checking…"
       : x.state === "checked" ? (x.wrong ? "corrected: the quick answer was wrong" : "✓ second look agrees") + (x.searched ? " · searched the web" : " · no web search") : "quick answer, not checked";
     const link = /^https?:\/\//i.test(x.url || "") ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">source</a>` : "";
     return `<div class="wing-qa"><span class="ts">${fmtTime(x.t)}</span><b>${esc(x.q)}</b><p>${esc(x.a || "…")}</p>` +
+      (x.more ? `<details data-q="${esc(x.q)}"${open.has(x.q) ? " open" : ""}><summary>more</summary>${esc(x.more)}</details>` : "") +
       `<span class="wing-note${x.wrong ? " wrong" : ""}">${note}${link}</span></div>`;
   }).join("") : "");
 }
@@ -911,6 +914,26 @@ $("wingBtn").onclick = async () => {
     toast(e.message);
   }
   $("wingBtn").disabled = false;
+};
+
+// Your own question, or a look at the meeting window (with the question if one is typed).
+async function wingAskOwn(look) {
+  const box = $("wingAsk");
+  const q = box.value.trim();
+  if (!q && !look) return;
+  box.value = "";
+  $("wingLook").disabled = look;
+  try {
+    await api("POST", "wingman/ask", { q, look });
+  } catch (e) {
+    toast(e.message);
+    if (!box.value) box.value = q;
+  }
+  $("wingLook").disabled = false;
+}
+$("wingLook").onclick = () => wingAskOwn(true);
+$("wingAsk").onkeydown = (ev) => {
+  if (ev.key === "Enter" && !ev.isComposing) wingAskOwn(false);
 };
 
 // Their last lines show at once; Claude's version replaces the wait below them.

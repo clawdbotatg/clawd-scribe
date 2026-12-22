@@ -87,7 +87,11 @@
             <div id="wingBody" class="hidden">
               <div id="wingError" class="hidden"></div>
               <div id="wingNow"></div>
-              <button id="wingSaid">What did they just say?</button>
+              <div id="wingActs">
+                <button id="wingSaid">What did they just say?</button>
+                <button id="wingLook" title="Sends Claude a picture of the meeting window, with your question if you typed one">Look at the screen</button>
+                <input id="wingAsk" placeholder="Ask Claude about the call…" maxlength="600" autocomplete="off" />
+              </div>
               <div id="wingSaidOut" class="hidden"></div>
               <div id="wingTldr"></div>
               <div id="wingTopics"></div>
