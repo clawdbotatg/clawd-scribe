@@ -104,8 +104,14 @@ function draw() {
   if (Date.now() - touched > HOLD && $("card").scrollTop > 0) $("card").scrollTo({ top: 0, behavior: "smooth" });
 
   set("topic", (now && now.topic) || data.title || "Wingman");
-  $("ask").hidden = !(now && now.ask);
-  set("askText", (now && now.ask) || "");
+  const ask = data.ask && !data.ask.hidden ? data.ask : null;
+  $("ask").hidden = !ask;
+  if (ask) {
+    $("ask").className = ask.until ? "settled" : "";
+    set("askHead", ask.until ? "They wanted you to" : "They want you to");
+    set("askText", ask.text);
+    set("askMore", ask.more || "");
+  }
   set("now", (now && now.text) || "Listening…");
   const recent = (now && now.recent) || [];
   $("recentBox").hidden = !recent.length;
@@ -233,6 +239,11 @@ $("look").onclick = async () => {
     fail(e.message);
   }
   $("look").disabled = false;
+};
+$("askHide").onclick = () => {
+  const { id } = data.ask;
+  $("ask").hidden = true; // at once; the server's word follows
+  post(`ask/${id}/hide`).catch((e) => fail(e.message));
 };
 $("hide").onclick = () => post("hide").catch(() => {});
 

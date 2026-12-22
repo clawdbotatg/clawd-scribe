@@ -870,6 +870,9 @@ function renderWingTodos(on) {
     `<button data-id="${esc(x.id)}" data-yes="1">Yes</button><button data-id="${esc(x.id)}">No</button></div>`).join(""));
 }
 setInterval(() => renderWingTodos($("wingBtn").classList.contains("on")), 1000);
+$("wingNow").onclick = (ev) => {
+  if (ev.target.id === "wingAskHide") api("POST", "wingman/hideask", { id: ev.target.dataset.id }).catch((e) => toast(e.message));
+};
 $("wingTodos").onclick = async (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
@@ -921,10 +924,11 @@ function renderWingman() {
   $("wingError").classList.toggle("hidden", !w.error);
   $("wingError").textContent = w.error ? "Claude: " + w.error : "";
   const n = w.now;
+  const ask = w.ask && !w.ask.hidden ? w.ask : null;
   setHtml("wingNow", !on ? "" : !n ? '<p class="wing-dim">Listening…</p>'
     : `<div class="wing-h">Now${n.topic ? " · " + esc(n.topic) : ""}<span id="wingAge"></span></div>` +
       `<p>${esc(n.text || "")}</p>` +
-      (n.ask ? `<p class="wing-ask"><b>Ask:</b> ${esc(n.ask)}</p>` : '<p class="wing-dim">Nobody is asking you for anything.</p>') +
+      (ask ? `<p class="wing-ask"><button id="wingAskHide" data-id="${esc(ask.id)}">Hide</button><b>${ask.until ? "They asked" : "Ask"}:</b> ${esc(ask.text)}</p>${ask.more ? `<p>${esc(ask.more)}</p>` : ""}` : '<p class="wing-dim">Nobody is asking you for anything.</p>') +
       ((n.recent || []).length ? `<div class="wing-h">Recent</div><ul class="wing-recent">${n.recent.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""));
   wingAge();
   // turned off or ended before the last lines were summarized: say so

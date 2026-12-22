@@ -16,6 +16,8 @@ const { speakerLabel } = require("./summarize");
 
 const NOW_EVERY = 25e3;
 const NOW_SOON = 8e3; // when somebody may just have asked for something
+const NOW_CALLED = 2e3; // when somebody said the user's name or "what do you think"
+const ASK_KEPT = 120e3; // an ask stays up this long after it was settled
 const TOPICS_EVERY = 180e3;
 const TOPICS_MIN = 30e3; // even when the subject changes
 const TODOS_EVERY = 40e3;
@@ -30,7 +32,7 @@ const DATA_RULE =
 
 const NOW_SYS =
   "You follow a live call so the user can glance at a panel and know where things stand. " + DATA_RULE +
-  'Reply with only JSON: {"topic":"2-5 words","now":"what is being discussed right now, one short sentence","recent":["what happened in the last 10 minutes, NEWEST FIRST: up to 5 points, at most 14 words each, concrete: who said, wants, offered or decided what, with the numbers and names; not what now already says; fewer when little happened"],"ask":"the LATEST thing someone asked the user to do, decide or answer that is still open, one short sentence starting with a verb, or null","changed":true if the call has moved to a subject that is not the current topic given, else false}. A question anyone could look up is not an ask, and an ask the user has answered is closed. Only the last 3 minutes count for topic, now and ask. You get your previous recent points: keep the wording of those that still hold, drop the oldest. The newest line can stop mid-sentence.';
+  'Reply with only JSON: {"topic":"2-5 words","now":"what is being discussed right now, one short sentence","recent":["what happened in the last 10 minutes, NEWEST FIRST: up to 5 points, at most 14 words each, concrete: who said, wants, offered or decided what, with the numbers and names; not what now already says; fewer when little happened"],"ask":"the LATEST thing someone asked the user to do, decide or answer that is still open, one short sentence starting with a verb, or null","askMore":"for a user who was not listening and has to answer right now: who asks, what the question really is, and what led to it, with the options, numbers and positions people gave; 1-3 short sentences, at most 55 words, no advice; null when ask is null","changed":true if the call has moved to a subject that is not the current topic given, else false}. A bare "what do you think?" is an ask: work out from what came before what they want an opinion on, and say that, never just "give your opinion". A question anyone could look up is not an ask unless it was put to the user by name, and an ask the user has answered is closed. You get the ask already on the screen: while it is still open, repeat it and its askMore word for word unless something new matters, as the user may be reading it. If the user dismissed it, never give it again. Only the last 3 minutes count for topic, now and a new ask; use the minutes before to explain it. You get your previous recent points: keep the wording of those that still hold, drop the oldest. The newest line can stop mid-sentence.';
 
 const TOPICS_SYS =
   "You keep a running outline of a live call. " + DATA_RULE +
@@ -92,6 +94,13 @@ const MAYBE_ASK = /\?|\b(can|could|would|will) (you|we)\b|\b(need|want|like|ask)
 // Lines that may hold a to-do are looked at soon, the rest in batches.
 const MAYBE_TODO = /\b(i'?ll|i will|i'?m (going to|gonna)|i (can|could|should|owe|need|have|got|gotta|must|promise|never|forgot|still)|let me|remind me|we (should|need)|(can|could|would|will) you|you (should|need)|to-?do|action item|follow up|get back to)\b/i;
 
+// Somebody is probably talking to the user right now.
+function calledRe(names) {
+  const first = names.map((n) => String(n).trim().split(/\s+/)[0]).filter((n) => n.length > 1)
+    .map((n) => n.replace(/[^\p{L}\p{N}]/gu, ".")).join("|");
+  return new RegExp(`${first ? `(?<!\\p{L})(${first})(?!\\p{L})|` : ""}\\b(what do you think|what about you|how about you|your (thoughts|take|opinion|view))\\b`, "iu");
+}
+
 // The questions in a reply that is still being written: [{ q, a }], a = so far.
 function partialQuestions(text) {
   const out = [];
@@ -116,6 +125,8 @@ class Wingman extends EventEmitter {
     super();
     this.id = meetingId;
     this.models = config.wingman;
+    this.names = (config.diarization && config.diarization.selfNames) || [];
+    this.called = calledRe(this.names);
     this.store = store;
     this.pool = pool;
     this.flush = flush;
@@ -134,13 +145,14 @@ class Wingman extends EventEmitter {
     this.lastTopics = 0;
     this.newForNow = false;
     this.nowSoon = false;
+    this.nowCalled = false;
     this.changed = false;
     this.toMap = []; // lines the topics pass hasn't read
     this.forTodos = []; // lines not yet checked for to-dos
     this.todoSoon = false;
     this.lastTodos = 0;
     this.toSpot = []; // lines not yet checked for questions
-    this.data = { on: true, now: null, tldr: null, topics: [], qa: [], todos: [], error: null };
+    this.data = { on: true, now: null, tldr: null, topics: [], qa: [], todos: [], ask: null, error: null };
     try {
       const old = JSON.parse(store.readText(meetingId, "wingman.json") || "null");
       if (old) {
@@ -186,7 +198,8 @@ class Wingman extends EventEmitter {
     delete this.roughLast[seg.who];
     this.newForNow = true;
     // the user talking may have settled what was asked; so may a new ask
-    if (seg.who === "me" ? this.data.now && this.data.now.ask : MAYBE_ASK.test(seg.text)) this.nowSoon = true;
+    if (seg.who === "me" ? this.askOpen() : MAYBE_ASK.test(seg.text)) this.nowSoon = true;
+    if (seg.who !== "me" && this.called.test(seg.text)) this.nowCalled = true;
     this.tick();
   }
 
@@ -200,6 +213,7 @@ class Wingman extends EventEmitter {
     this.roughSeen[q.who] = q.text;
     this.roughLast[q.who] = q;
     if (q.who !== "me" && MAYBE_ASK.test(q.text.slice(same))) this.nowSoon = true;
+    if (q.who !== "me" && this.called.test(q.text.slice(same))) this.nowCalled = true;
     if (MAYBE_TODO.test(q.text.slice(same))) this.todoSoon = true;
     if (!MAYBE_QUESTION.test(q.text.slice(same))) return this.tick();
     this.rough[q.who] = q;
@@ -218,8 +232,13 @@ class Wingman extends EventEmitter {
   tick() {
     if (!this.on_) return;
     const now = Date.now();
+    if (this.data.ask && !this.data.ask.hidden && this.data.ask.until && now > this.data.ask.until) {
+      this.data.ask = null;
+      this.push();
+    }
     if ((this.toSpot.length || Object.keys(this.rough).length) && now >= this.spotAfter) this.job("spot", () => this.spot());
-    const due = (this.newForNow && now - this.lastNow >= NOW_EVERY) || (this.nowSoon && now - this.lastNow >= NOW_SOON);
+    const due = (this.newForNow && now - this.lastNow >= NOW_EVERY) || (this.nowSoon && now - this.lastNow >= NOW_SOON) ||
+      (this.nowCalled && now - this.lastNow >= NOW_CALLED);
     if (due && this.watched()) this.job("now", () => this.passNow());
     const todos = this.todoSoon ? TODOS_SOON : this.forTodos.length ? TODOS_EVERY : Infinity;
     if (this.addTodo && now - this.lastTodos >= todos) this.job("todos", () => this.passTodos());
@@ -294,23 +313,51 @@ class Wingman extends EventEmitter {
     this.lastNow = Date.now();
     this.newForNow = false;
     this.nowSoon = false;
+    this.nowCalled = false;
     const segs = [...this.recent(180), ...Object.values(this.roughLast)];
     if (!segs.length) return;
     const last = new Set(segs.map(segKey));
     const earlier = this.recent(600).filter((s) => !last.has(segKey(s)));
     const cur = this.data.topics[this.data.topics.length - 1];
+    const up = this.data.ask;
     const points = (this.data.now && this.data.now.recent) || [];
     try {
       const r = parseJson(await this.ask(this.models.smart, NOW_SYS,
-        `${this.about()}Current topic: ${cur ? cur.title : "(none yet)"}\nPrevious recent points:\n${points.map((x) => "- " + x).join("\n") || "(none)"}\n\n` +
+        `${this.about()}${this.names.length ? `The user ("Me") is called ${this.names.join(" or ")}; the name can be mis-heard.\n` : ""}` +
+        (up && up.hidden ? `Ask the user dismissed: ${up.text}\n` : `Ask on the screen: ${this.askOpen() ? `${up.text}\nIts askMore: ${up.more || "(none)"}` : "(none)"}\n`) +
+        `Current topic: ${cur ? cur.title : "(none yet)"}\nPrevious recent points:\n${points.map((x) => "- " + x).join("\n") || "(none)"}\n\n` +
         `The minutes before, for recent only:\n${this.lines(earlier) || "(none)"}\n\nLast 3 minutes, newest last:\n${this.lines(segs)}`));
-      this.data.now = { topic: str(r.topic, 80), text: str(r.now), recent: (Array.isArray(r.recent) ? r.recent : []).map((x) => str(x, 200)).filter(Boolean).slice(0, 5), ask: str(r.ask), at: Date.now() };
+      this.data.now = { topic: str(r.topic, 80), text: str(r.now), recent: (Array.isArray(r.recent) ? r.recent : []).map((x) => str(x, 200)).filter(Boolean).slice(0, 5), at: Date.now() };
+      this.setAsk(str(r.ask), str(r.askMore, 600));
       if (r.changed === true) this.changed = true;
       this.push();
     } catch (e) {
       this.newForNow = true;
       throw e;
     }
+  }
+
+  // What the user is being asked. It stays until they hide it, a new one comes,
+  // or a while after it was settled: they may still be reading, or answering.
+  setAsk(text, more) {
+    const old = this.data.ask;
+    if (text && old && old.text === text) {
+      if (!old.hidden) Object.assign(old, { more: more || old.more, until: null });
+    } else if (text) {
+      this.data.ask = { id: crypto.randomBytes(4).toString("hex"), text, more, until: null, hidden: false };
+    } else if (this.askOpen()) old.until = Date.now() + ASK_KEPT;
+  }
+
+  askOpen() {
+    const a = this.data.ask;
+    return !!a && !a.hidden && !a.until;
+  }
+
+  hideAsk(id) {
+    const a = this.data.ask;
+    if (!a || a.id !== id) return; // a new one came just before the tap
+    a.hidden = true;
+    this.push();
   }
 
   async passTopics() {
@@ -515,4 +562,4 @@ class Wingman extends EventEmitter {
   }
 }
 
-module.exports = { partialQuestions, Wingman, parseClock, parseJson };
+module.exports = { calledRe, partialQuestions, Wingman, parseClock, parseJson };

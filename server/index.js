@@ -509,7 +509,7 @@ function startGlance(w) {
   if (!screen || !screen.ssh) return;
   glance = new Glance(screen, {
     state: () => ({ ...w.data, title: store.getMeta(w.id).title, sent: Date.now() }),
-    act: { said: () => w.said(), look: () => w.askOwn("", true), todo: (id, yes) => w.answerTodo(id, yes) },
+    act: { said: () => w.said(), look: () => w.askOwn("", true), todo: (id, yes) => w.answerTodo(id, yes), hideAsk: (id) => w.hideAsk(id) },
   });
   glance.on("status", (info) => broadcast({ type: "wingScreen", screen: info }));
   glance.show();
@@ -745,6 +745,7 @@ async function handle(req, res) {
       //                                  a picture of the meeting window
       // POST /api/wingman/said           "what did they just say?"
       // POST /api/wingman/todo { id, yes }  put an offered to-do on the list, or not
+      // POST /api/wingman/hideask { id }    take down what is being asked of the user
       // POST /api/wingman/screen { on }  show/hide it on the second screen
       if (req.method === "POST" && parts[1] === "wingman") {
         const allowed = config.wingman.allowLan || fromThisMac(req);
@@ -759,6 +760,11 @@ async function handle(req, res) {
           if (!allowed) return refuse();
           if (!wingman || !wingman.on_) return json(res, 409, { error: "Wingman is off" });
           await wingman.askOwn(body.q, body.look === true);
+          return json(res, 200, { ok: true });
+        }
+        if (parts[2] === "hideask") {
+          if (!allowed) return refuse();
+          if (wingman) wingman.hideAsk(body.id);
           return json(res, 200, { ok: true });
         }
         if (parts[2] === "todo") {

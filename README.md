@@ -122,7 +122,9 @@ Press it again whenever the meeting moves to another window (a new call, or its 
 A mustard button above **My notes** while recording. Off by default, and off again
 when the call ends. While it is on you get:
 
-- **Now**: what is being discussed, and what is being asked of you (about every 30 s)
+- **Now**: what is being discussed, and what is being asked of you, with
+  what led up to it (about every 30 s, sooner when someone says your name: set
+  `diarization.selfNames`)
 - **TLDR and topics** for the whole call (about every 3 min); click one to jump there
 - **What did they just say?** on demand
 - **Ask** anything about the call, or press **Look at the screen** to have Claude read
@@ -146,7 +148,7 @@ offers to put it on your to-do list: Yes, No, or it goes away after 40 seconds. 
 without a yes.
 
 **What leaves your machine while it is on:** the transcript text, including what the
-others say and the call so far, plus the call's title and invitees' names, go to
+others say and the call so far, plus the call's title, invitees' names and yours, go to
 Claude; looked-up questions go to web search. **Look at the screen** also sends one
 picture of the meeting window, each time you press it. Audio is never sent.
 

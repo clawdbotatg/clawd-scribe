@@ -272,6 +272,7 @@ button.record:hover { filter: brightness(1.1); }
 .wing-h { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; color: #7d5f00; margin-top: 8px; }
 #wingNow .wing-h { margin-top: 0; }
 #wingAge { float: right; font-weight: 400; text-transform: none; letter-spacing: 0; }
+#wingAskHide { float: right; font-size: 12px; padding: 2px 10px; margin-left: 8px; }
 .wing-recent { margin: 2px 0 6px; padding-left: 18px; }
 .wing-ask { font-size: 15px; }
 .wing-dim, .wing-note { color: #75684f; }

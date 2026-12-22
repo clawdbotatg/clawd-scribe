@@ -8,7 +8,7 @@ const path = require("path");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wingman-"));
 process.env.SCRIBE_DATA = dir;
 const { ClaudePool, pickAccount, readTokens } = require("../server/claude");
-const { Wingman, partialQuestions, parseClock, parseJson } = require("../server/wingman");
+const { Wingman, calledRe, partialQuestions, parseClock, parseJson } = require("../server/wingman");
 const store = require("../server/store");
 
 const now = Date.now();
@@ -160,7 +160,7 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   await until(() => w.data.topics.length && w.data.now, "first passes");
   assert.ok(sent.some((o) => o.prompt.includes("We start with the budget")), "turned on mid-call: the earlier part is covered");
   assert.ok(!sent.some((o) => o.prompt.includes("user deletes")), "deleted lines are never sent");
-  assert.strictEqual(w.data.now.ask, null);
+  assert.strictEqual(w.data.ask, null);
 
   // finished topics are frozen; the open one can change
   topics = [{ title: "Budget cuts", t: "9:99", gist: "g2", outcome: "cut it" }, { title: "Hiring", t: "0:30", gist: "h" }];
@@ -224,6 +224,37 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   w.onQuick({ t: 85, who: "them", text: "Can you send the login by Friday" });
   await until(() => nows().length === n1 + 1 && !w.busy.now, "ask picked up early");
   assert.ok(nows().pop().prompt.includes("login by Friday"));
+
+  // an ask stays after it is settled, until hidden, replaced or its time is up
+  w.setAsk("Pick a venue", "Two options.");
+  const ask1 = w.data.ask;
+  w.setAsk(null, null);
+  assert.ok(w.data.ask === ask1 && ask1.until > Date.now() + 100e3);
+  w.setAsk("Pick a venue", null);
+  assert.deepStrictEqual([ask1.until, ask1.more], [null, "Two options."], "asked again: open again");
+  w.hideAsk("someotherid");
+  assert.strictEqual(ask1.hidden, false);
+  w.hideAsk(ask1.id);
+  w.setAsk("Pick a venue", "Two options.");
+  assert.strictEqual(w.data.ask.hidden, true, "a hidden ask doesn't come back");
+  w.setAsk("Sign the form", null);
+  assert.deepStrictEqual([w.data.ask.text, w.data.ask.hidden], ["Sign the form", false]);
+  w.data.ask.until = Date.now() - 1;
+  w.tick();
+  assert.strictEqual(w.data.ask, null);
+
+  // called by name: looked at right away; talking about Austinites isn't that
+  w.names = ["Austin Example"];
+  w.called = calledRe(w.names);
+  for (const t of ["Austin, thoughts?", "So AUSTIN what now", "what do you think"]) assert.ok(w.called.test(t), t);
+  for (const t of ["Austinites agree", "I think so", "Example park"]) assert.ok(!w.called.test(t), t);
+  assert.ok(calledRe([]).test("your take?") && !calledRe([]).test("hello"));
+  const n2 = nows().length;
+  w.lastNow = Date.now() - 3000;
+  w.newForNow = w.nowSoon = false;
+  w.onQuick({ t: 87, who: "them", text: "Okay. Austin what do you think" });
+  await until(() => nows().length === n2 + 1 && !w.busy.now, "called by name");
+  assert.ok(nows().pop().prompt.includes("called Austin Example"));
 
   // the user's own question, with and without a picture
   await w.askOwn("What is slide 2 about?", true);
