@@ -382,6 +382,18 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   assert.ok(again.tokens > 0);
   const waiting = store.getTranscript(m.id).filter((s) => !again.mapped.has(require("crypto").createHash("sha1").update(`${s.t}|${s.who}|${s.text}`).digest("hex").slice(0, 12))).map((s) => s.text);
   assert.ok(waiting.includes("Same second, other channel.") && !waiting.includes("Two roles."));
+  // so does being on for 2 hours; a new call starts from zero
+  const fresh = new Wingman(store.createMeeting("Next call").id, { wingman: { fast: "F", smart: "S" } }, { store, pool: { stop() {}, ask: () => new Promise(() => {}) }, flush: async () => {}, watched: () => false });
+  assert.strictEqual(fresh.tokens, 0);
+  fresh.start();
+  fresh.onSince = Date.now() - 119 * 60e3;
+  fresh.tick();
+  assert.strictEqual(fresh.on_, true);
+  fresh.onSince = Date.now() - 121 * 60e3;
+  fresh.tick();
+  assert.strictEqual(fresh.on_, false);
+  assert.match(fresh.data.error, /2 hours/);
+
   // the token limit turns everything off, not only itself
   again.on_ = true;
   again.tokens = 13e6;
