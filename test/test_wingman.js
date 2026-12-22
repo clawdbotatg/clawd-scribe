@@ -380,7 +380,7 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   assert.ok(waiting.includes("Same second, other channel.") && !waiting.includes("Two roles."));
   // the token limit turns everything off, not only itself
   again.on_ = true;
-  again.tokens = 5e6;
+  again.tokens = 13e6;
   again.pool.ask = async () => ({ text: "x", tokens: 1 });
   let limit = null;
   again.on("off", () => (limit = again.data.error));
