@@ -2,7 +2,8 @@
 // this call: while on, transcript text goes to Claude (audio never does).
 //   now     what is being discussed and asked right now   (Opus, ~every 25 s)
 //   topics  tldr + the call split into topics             (Opus, ~every 3 min)
-//   qa      open questions: Haiku answers at once, Opus works out its own
+//   qa      open questions, caught from a quick rough transcription at each
+//           pause (recorder.js maybeQuick): Haiku answers at once, Opus works out its own
 //           answer with web search, then sees Haiku's and settles it
 //   said    "what did they just say?", on demand
 const crypto = require("crypto");
@@ -30,7 +31,7 @@ const TOPICS_SYS =
 
 const SPOT_SYS =
   "You listen to a live call for questions that a well-read AI answers better than the people on it: facts, definitions, how something works, numbers, dates, history. " + DATA_RULE +
-  "Only count a question really asked in the NEW lines (an unsure 'what was that again?' counts) that anyone could look up. Never count questions about the people, their plans, opinions, schedules, their own project, or anything only they know; rhetorical questions; or ones already listed or already answered well on the call. Most of the time there are none. " +
+  "Only count a question really asked in the NEW lines (an unsure 'what was that again?' counts) that anyone could look up. Never count questions about the people, their plans, opinions, schedules, their own project, or anything only they know; rhetorical questions; ones already listed (the same question reworded counts as listed); or ones already answered well on the call. The newest line can stop mid-sentence: leave out a question that isn't finished. Most of the time there are none. " +
   'Reply with only JSON: {"questions":[{"q":"the question, standing on its own","a":"your best answer in 1-2 short sentences"}]}';
 
 const ANSWER_SYS =
@@ -63,6 +64,21 @@ function parseJson(text) {
   return JSON.parse(text.slice(a, b + 1));
 }
 
+// Rough text is only worth a look when it may hold a question.
+const MAYBE_QUESTION = /\?|\b(what|how|who|which|when|why|where|remind|remember|forget|forgot|wonder)\b/i;
+
+// The questions in a reply that is still being written: [{ q, a }], a = so far.
+function partialQuestions(text) {
+  const out = [];
+  const re = /"q"\s*:\s*("(?:[^"\\]|\\.)*")\s*,\s*"a"\s*:\s*"((?:[^"\\]|\\.)*)/g;
+  for (const m of text.matchAll(re)) {
+    try {
+      out.push({ q: JSON.parse(m[1]), a: JSON.parse(`"${m[2]}"`) });
+    } catch {} // cut inside a \u escape: complete with the next piece
+  }
+  return out;
+}
+
 const str = (v, max = 400) => (typeof v === "string" && v.trim() && v.trim() !== "null" ? v.trim().slice(0, max) : null);
 const segKey = (s) => `${s.t}|${s.who}|${s.text}`;
 const segHash = (s) => crypto.createHash("sha1").update(segKey(s)).digest("hex").slice(0, 12);
@@ -83,6 +99,8 @@ class Wingman extends EventEmitter {
     this.tokens = 0; // for the whole call, however often it is turned off and on
     this.mapped = new Set(); // lines the outline covers
     this.spotAfter = 0;
+    this.rough = {}; // who -> latest quick text not yet checked for questions
+    this.roughSeen = {}; // who -> what was already checked
     this.lastNow = 0;
     this.lastTopics = 0;
     this.newForNow = false;
@@ -128,7 +146,22 @@ class Wingman extends EventEmitter {
     if (!this.on_) return;
     this.toMap.push(seg);
     this.toSpot.push(seg);
+    delete this.rough[seg.who]; // the full line has it
+    delete this.roughSeen[seg.who];
     this.newForNow = true;
+    this.tick();
+  }
+
+  // { t, who, text }: everything since that side's last full line, transcribed
+  // roughly. Longer each time, until the full line replaces it.
+  onQuick(q) {
+    if (!this.on_) return;
+    const seen = this.roughSeen[q.who] || "";
+    let same = 0;
+    while (same < seen.length && seen[same] === q.text[same]) same++;
+    this.roughSeen[q.who] = q.text;
+    if (!MAYBE_QUESTION.test(q.text.slice(same))) return;
+    this.rough[q.who] = q;
     this.tick();
   }
 
@@ -144,7 +177,7 @@ class Wingman extends EventEmitter {
   tick() {
     if (!this.on_) return;
     const now = Date.now();
-    if (this.toSpot.length && now >= this.spotAfter) this.job("spot", () => this.spot());
+    if ((this.toSpot.length || Object.keys(this.rough).length) && now >= this.spotAfter) this.job("spot", () => this.spot());
     if (this.newForNow && now - this.lastNow >= NOW_EVERY && this.watched()) this.job("now", () => this.passNow());
     const wait = this.changed ? TOPICS_MIN : TOPICS_EVERY;
     if (this.toMap.length && now - this.lastTopics >= wait) this.job("topics", () => this.passTopics());
@@ -169,6 +202,7 @@ class Wingman extends EventEmitter {
       }
     } finally {
       this.busy[kind] = false;
+      if (kind === "spot") this.tick(); // more may have been said meanwhile
     }
   }
 
@@ -265,30 +299,48 @@ class Wingman extends EventEmitter {
   }
 
   async spot() {
-    const fresh = this.kept(this.toSpot);
+    const lines = this.kept(this.toSpot);
+    const fresh = [...lines, ...Object.values(this.rough)];
     this.toSpot = [];
+    this.rough = {};
     if (!fresh.length || this.data.qa.length >= MAX_ANSWERS) return;
+    const t = fresh[fresh.length - 1].t;
     const isNew = new Set(fresh.map(segKey));
     const before = this.recent(90).filter((s) => !isNew.has(segKey(s)));
     let r;
     try {
       r = parseJson(await this.ask(this.models.fast, SPOT_SYS,
       `${this.about()}Already listed:\n${this.data.qa.slice(-10).map((x) => "- " + x.q).join("\n") || "(none)"}\n\n` +
-      `Earlier lines:\n${this.lines(before) || "(none)"}\n\nNEW lines:\n${this.lines(fresh)}`));
+      `Earlier lines:\n${this.lines(before) || "(none)"}\n\nNEW lines:\n${this.lines(fresh)}`,
+      { onText: (text) => partialQuestions(text).forEach((x) => this.question(x, t)) }));
     } catch (e) {
       // look at them again shortly; after a long outage only the latest matter
-      this.toSpot = [...fresh, ...this.toSpot].slice(-12);
+      this.toSpot = [...lines, ...this.toSpot].slice(-12);
       this.spotAfter = Date.now() + 8000;
       throw e;
     }
-    for (const x of (Array.isArray(r.questions) ? r.questions : []).slice(0, 2)) {
-      const q = str(x.q, 300);
-      if (!q || this.data.qa.some((y) => y.q.toLowerCase() === q.toLowerCase())) continue;
-      const item = { t: fresh[fresh.length - 1].t, q, a: str(x.a, 600), state: "checking", url: null };
-      this.data.qa.push(item);
-      this.push();
-      this.check(item); // not awaited: listening goes on
+    for (const x of (Array.isArray(r.questions) ? r.questions : []).slice(0, 2)) this.question(x, t);
+    if (this.on_) this.push();
+  }
+
+  // Called again and again while Haiku writes: the answer grows on the page,
+  // and Opus starts as soon as the question itself is complete.
+  question(x, t) {
+    const q = str(x.q, 300);
+    if (!q || !this.on_) return;
+    const a = str(x.a, 600);
+    const old = this.data.qa.find((y) => y.q.toLowerCase() === q.toLowerCase());
+    if (old) {
+      if (old.state !== "checking" || !a || a.length <= (old.a || "").length) return;
+      old.a = a;
+      this.emit("update", this.data);
+      return;
     }
+    if (this.data.qa.length >= MAX_ANSWERS) return;
+    const item = { t, q, a, state: "checking", url: null };
+    this.data.qa.push(item);
+    this.push();
+    this.check(item); // not awaited: listening goes on
   }
 
   async check(item) {
@@ -319,4 +371,4 @@ class Wingman extends EventEmitter {
   }
 }
 
-module.exports = { Wingman, parseClock, parseJson };
+module.exports = { partialQuestions, Wingman, parseClock, parseJson };

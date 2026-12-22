@@ -8,7 +8,7 @@ const path = require("path");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wingman-"));
 process.env.SCRIBE_DATA = dir;
 const { ClaudePool, pickAccount, readTokens } = require("../server/claude");
-const { Wingman, parseClock, parseJson } = require("../server/wingman");
+const { Wingman, partialQuestions, parseClock, parseJson } = require("../server/wingman");
 const store = require("../server/store");
 
 const now = Date.now();
@@ -113,6 +113,12 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   assert.strictEqual(parseClock("soon", 7), 7);
   assert.deepStrictEqual(parseJson('```json\n{"a":1}\n```'), { a: 1 });
 
+  // questions are read out of a reply that is still being written
+  const reply = '{"questions":[{"q":"What is \\"X\\"?","a":"It is a \\u00e9 thing."}]}';
+  assert.deepStrictEqual(partialQuestions(reply.slice(0, 25)), []);
+  assert.deepStrictEqual(partialQuestions(reply.slice(0, reply.indexOf(" is a"))), [{ q: 'What is "X"?', a: "It" }]);
+  assert.deepStrictEqual(partialQuestions(reply), [{ q: 'What is "X"?', a: "It is a \u00e9 thing." }]);
+
   // the wingman itself, on scripted replies
   const m = store.createMeeting("Test call");
   const seg = (t, text, who = "them") => {
@@ -188,6 +194,19 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   await until(() => !w.busy.spot && !w.toSpot.length, "second look");
   assert.strictEqual(w.data.qa.length, 1, "the same question is listed once");
   assert.strictEqual(await w.said(), "they said hi");
+
+  // rough text: only looked at when what is new in it may be a question, never
+  // kept as a line, and dropped once the full line is in
+  const spots = () => sent.filter((o) => /listen to a live call/.test(o.system)).length;
+  let n0 = spots();
+  w.onQuick({ t: 82, who: "them", text: "We ship on Monday." });
+  assert.strictEqual(spots(), n0);
+  w.onQuick({ t: 82, who: "them", text: "We ship on Monday. What is a nonce?" });
+  await until(() => spots() === n0 + 1 && !w.busy.spot, "rough question looked at");
+  w.onQuick({ t: 82, who: "them", text: "We ship on Monday. What is a nonce? Fine." });
+  assert.strictEqual(spots(), n0 + 1, "the same question is not looked at twice");
+  assert.ok(!w.toMap.some((s) => /nonce/.test(s.text)));
+  assert.ok(!store.getTranscript(m.id).some((s) => /nonce/.test(s.text)));
 
   // off means off
   w.stop();

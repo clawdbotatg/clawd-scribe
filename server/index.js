@@ -89,6 +89,7 @@ function startRecording(title, resumed = null, source = "mac") {
     broadcast({ type: "segment", meetingId: meeting.id, segment });
     if (wingman) wingman.onSegment(segment);
   });
+  recorder.on("quick", (q) => wingman && wingman.onQuick(q));
   recorder.on("level", (rms) => {
     // real Mac PCM flowing is the ground-truth heal signal (phone audio says
     // nothing about this Mac's capture grant)
@@ -473,6 +474,7 @@ function startWingman(meetingId) {
   w.on("update", (data) => broadcast({ type: "wingman", meetingId: id, data }));
   w.start();
   wingman = w;
+  rec.quick = true;
   console.error("[wingman] on");
 }
 
@@ -494,6 +496,10 @@ function stopWingman() {
   const w = wingman;
   wingman = null;
   w.stop();
+  if (recorder) {
+    recorder.quick = false;
+    recorder.stopQuick();
+  }
   console.error("[wingman] off");
 }
 

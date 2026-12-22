@@ -54,11 +54,37 @@ class Chunker {
     this.rec = recorder;
     this.buf = Buffer.alloc(0);
     this.consumedSec = 0;
+    this.quickAt = 0; // bytes of buf the last quick pass covered
   }
 
   push(data) {
     this.buf = Buffer.concat([this.buf, data]);
     this.maybeCut();
+    if (this.rec.quick) this.maybeQuick();
+  }
+
+  // Quick pass (Claude Wingman only): once someone pauses, or after 3 s of
+  // nonstop talk, transcribe everything since the last cut without cutting.
+  // The text goes out as a "quick" event and is never saved: the transcript
+  // still comes from full chunks alone.
+  maybeQuick() {
+    const fresh = this.buf.length - this.quickAt;
+    if (fresh < BYTES_PER_SEC || this.rec.quickBusy || this.rec.finalBusy) return;
+    const step = BYTES_PER_SEC / 10;
+    const level = [];
+    for (let at = this.buf.length - Math.floor(fresh / step) * step; at + step <= this.buf.length; at += step) {
+      let e = 0;
+      for (let i = 0; i < step; i += 16) e += Math.abs(this.buf.readInt16LE(at + i));
+      level.push(e / (step / 16));
+    }
+    const loud = Math.max(...level);
+    if (loud < 200) return; // nobody spoke
+    const paused = Math.max(...level.slice(-4)) < Math.max(60, loud * 0.12); // 0.4 s
+    if (!paused && fresh < 3 * BYTES_PER_SEC) return;
+    this.quickAt = this.buf.length;
+    const pcm = Buffer.from(this.buf);
+    if (this.who === "me" && this.rec.isEcho(pcm, this.consumedSec, true)) return;
+    this.rec.quickPass(pcm, this.who, this.consumedSec);
   }
 
   maybeCut() {
@@ -95,6 +121,7 @@ class Chunker {
     if (cutByte <= 0) return;
     const chunk = this.buf.subarray(0, cutByte);
     this.buf = this.buf.subarray(cutByte);
+    this.quickAt = Math.max(0, this.quickAt - cutByte);
     const startSec = this.consumedSec;
     const durSec = chunk.length / BYTES_PER_SEC;
     this.consumedSec += durSec;
@@ -132,6 +159,9 @@ class Recorder extends EventEmitter {
     this.helper = null;
     this.queue = Promise.resolve();
     this.stopped = false;
+    this.quick = false; // emit "quick" events (Claude Wingman)
+    this.quickBusy = null; // AbortController of the quick pass running
+    this.finalBusy = 0; // full chunks waiting or running
     this.pcmBytes = 0;
     this.watchdog = null;
     this.respawned = false;
@@ -350,7 +380,7 @@ class Recorder extends EventEmitter {
 
   // True when a mic chunk's loudness contour matches the system audio at the
   // same time (within 0–300ms lag) — i.e. the mic is hearing the speakers.
-  isEcho(chunk, startSec) {
+  isEcho(chunk, startSec, quiet = false) {
     const micEnv = envelopeOf(chunk);
     if (micEnv.length < 50) return false; // < 0.5s, not enough signal
     const startFrame = Math.round(startSec * 100);
@@ -366,20 +396,44 @@ class Recorder extends EventEmitter {
       if (c > best) best = c;
     }
     if (best > 0.65) {
-      this.emit("helperLog", { event: "echoDropped", detail: `t=${Math.round(startSec)}s corr=${best.toFixed(2)}` });
+      if (!quiet) this.emit("helperLog", { event: "echoDropped", detail: `t=${Math.round(startSec)}s corr=${best.toFixed(2)}` });
       return true;
     }
     return false;
   }
 
+  // read fresh each time: names arrive during the call
+  terms() {
+    try {
+      return vocabularyFor(this.store.getMeta(this.meeting.id), this.config);
+    } catch {
+      return [];
+    }
+  }
+
+  async quickPass(pcm, who, startSec) {
+    const job = (this.quickBusy = new AbortController());
+    try {
+      const text = await transcribeChunk(pcm, this.config, this.terms(), { signal: job.signal });
+      if (text && !job.signal.aborted) this.emit("quick", { t: Math.round(startSec), who, text });
+    } catch (e) {
+      if (!job.signal.aborted) console.error("[quick]", e.message);
+    } finally {
+      if (this.quickBusy === job) this.quickBusy = null;
+    }
+  }
+
+  stopQuick() {
+    if (this.quickBusy) this.quickBusy.abort();
+    this.quickBusy = null;
+  }
+
   enqueue(pcm, who, startSec, durSec) {
+    this.stopQuick(); // the real transcript always goes first
+    this.finalBusy++;
     this.queue = this.queue
       .then(async () => {
-        // read fresh each chunk: names arrive during the call
-        let terms = [];
-        try {
-          terms = vocabularyFor(this.store.getMeta(this.meeting.id), this.config);
-        } catch {}
+        const terms = this.terms();
         const text = await transcribeChunk(pcm, this.config, terms);
         if (text) {
           const segment = {
@@ -392,7 +446,8 @@ class Recorder extends EventEmitter {
           this.emit("segment", segment);
         }
       })
-      .catch((e) => this.emit("error", e));
+      .catch((e) => this.emit("error", e))
+      .finally(() => this.finalBusy--);
   }
 
   // Transcribe what is still buffered instead of waiting for a full chunk.
@@ -408,6 +463,8 @@ class Recorder extends EventEmitter {
 
   async stop() {
     this.stopped = true;
+    this.quick = false;
+    this.stopQuick();
     // now, not when the transcription queue drains — that can take minutes
     this.endTime = Date.now();
     clearTimeout(this.watchdog);

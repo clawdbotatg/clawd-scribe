@@ -147,7 +147,8 @@ class ClaudePool {
     throw new Error("no Claude plan has room left");
   }
 
-  run(acct, { model, system, prompt, web = false, timeoutMs = 45000 }) {
+  // onText(all text so far): called as the reply is written
+  run(acct, { model, system, prompt, web = false, timeoutMs = 45000, onText }) {
     fs.mkdirSync(this.home, { recursive: true });
     const env = {};
     for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|ANTHROPIC)/.test(k)) env[k] = v;
@@ -157,7 +158,7 @@ class ClaudePool {
     const args = [
       "-p", "--model", model, "--effort", "low", "--system-prompt", system, ...tools,
       "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence",
-      "--output-format", "stream-json", "--verbose",
+      "--output-format", "stream-json", "--verbose", ...(onText ? ["--include-partial-messages"] : []),
     ];
     return new Promise((resolve) => {
       const proc = spawn(this.bin, args, { env, cwd: this.home });
@@ -171,7 +172,22 @@ class ClaudePool {
         resolve(r);
       };
       proc.stdout.setEncoding("utf8");
-      proc.stdout.on("data", (d) => (out += d));
+      let seen = 0; // out up to here has been looked at for live text
+      let live = "";
+      proc.stdout.on("data", (d) => {
+        out += d;
+        if (!onText) return;
+        const end = out.lastIndexOf("\n") + 1;
+        const had = live;
+        for (const line of out.slice(seen, end).split("\n")) {
+          if (!line.includes('"text_delta"')) continue;
+          try {
+            live += JSON.parse(line).event.delta.text || "";
+          } catch {}
+        }
+        seen = Math.max(seen, end);
+        if (live !== had && !this.stopped) onText(live);
+      });
       proc.stderr.on("data", (d) => (err += d));
       proc.stdin.on("error", () => {}); // it died before reading; "close" reports it
       proc.on("error", (e) => finish({ ok: false, error: e.message }));

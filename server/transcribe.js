@@ -46,9 +46,9 @@ function cleanLine(line) {
   return t;
 }
 
-function run(bin, args) {
+function run(bin, args, signal) {
   return new Promise((resolve, reject) => {
-    const proc = spawn(bin, args);
+    const proc = spawn(bin, args, { signal, killSignal: "SIGKILL" });
     let out = "";
     let err = "";
     proc.stdout.setEncoding("utf8"); // a letter can straddle two reads
@@ -104,9 +104,11 @@ function stripGlossaryEcho(text, terms) {
 }
 
 let warnedStt = 0;
-async function transcribeChunk(pcm, config, terms = []) {
+let chunkNo = 0;
+// signal: aborting it kills the transcription and rejects.
+async function transcribeChunk(pcm, config, terms = [], { signal } = {}) {
   fs.mkdirSync(TMP_DIR, { recursive: true });
-  const base = path.join(TMP_DIR, `chunk-${Date.now()}-${process.pid}`);
+  const base = path.join(TMP_DIR, `chunk-${Date.now()}-${process.pid}-${++chunkNo}`);
   const wavPath = base + ".wav";
   const outPath = base + ".txt";
   fs.writeFileSync(wavPath, Buffer.concat([wavHeader(pcm.length / 2), pcm]));
@@ -117,9 +119,10 @@ async function transcribeChunk(pcm, config, terms = []) {
       try {
         const args = ["-q", "-l", "en", "-m", config.stt.model, "-o", outPath];
         if (terms.length) args.push("--vocabulary", terms.join(","));
-        await run(config.stt.bin, [...args, wavPath]);
+        await run(config.stt.bin, [...args, wavPath], signal);
         text = stripGlossaryEcho(fs.readFileSync(outPath, "utf8"), terms);
       } catch (e) {
+        if (signal && signal.aborted) throw e;
         // never lose a chunk to the new engine: whisper takes it
         if (Date.now() - warnedStt > 60000) {
           warnedStt = Date.now();
@@ -134,7 +137,7 @@ async function transcribeChunk(pcm, config, terms = []) {
         "-nt",            // no timestamps; we track chunk offsets ourselves
         "--no-prints",
         "-t", String(config.whisperThreads),
-      ]);
+      ], signal);
     }
     return text
       .split("\n")
