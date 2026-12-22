@@ -139,6 +139,12 @@ It opens and closes with Wingman. The page travels inside the SSH connection, so
 nothing new is open on your network. If that Mac can't be reached, the panel in the
 page works as usual.
 
+**To-dos.** When you take something on during the call ("I'll reply to Jack"), Wingman
+offers to put it on your to-do list: Yes, No, or it goes away after 40 seconds. Set
+`wingman.todoCommand` in `data/config.json` to the command that adds one, such as
+`["/path/to/todo", "add"]`; the text becomes its last argument. Nothing is added
+without a yes.
+
 **What leaves your machine while it is on:** the transcript text, including what the
 others say and the call so far, plus the call's title and invitees' names, go to
 Claude; looked-up questions go to web search. **Look at the screen** also sends one

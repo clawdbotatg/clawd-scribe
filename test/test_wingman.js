@@ -234,6 +234,31 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   assert.strictEqual(sent[sent.length - 1].image, null);
   await assert.rejects(w.askOwn("  ", false), /type a question/);
 
+  // to-dos: offered from rough text at once, added only on a yes
+  const added = [];
+  let broken = false;
+  w.addTodo = async (t) => { if (broken) throw new Error("no net"); added.push(t); };
+  const plain = fake.ask;
+  let offer = ["post reply to Jack"];
+  fake.ask = async (o) => /to-do list/.test(o.system) ? (sent.push(o), { text: JSON.stringify({ todos: offer }), tokens: 1 }) : plain.call(fake, o);
+  w.onQuick({ t: 86, who: "me", text: "I will post a reply to Jack" });
+  await until(() => w.data.todos.length === 1 && !w.busy.todos, "to-do offered");
+  assert.ok(sent.filter((o) => /to-do list/.test(o.system)).pop().prompt.split("NEW lines:")[1].includes("Me: I will post"));
+  assert.deepStrictEqual(added, []);
+  offer = ["Post reply to Jack", "-send Ann the deck", { x: 1 }];
+  await w.passTodos();
+  assert.deepStrictEqual(w.data.todos.map((x) => x.text), ["post reply to Jack", "send Ann the deck"]);
+  const [jack, ann] = w.data.todos;
+  await Promise.all([w.answerTodo(jack.id, true), w.answerTodo(jack.id, true)]);
+  assert.deepStrictEqual([added, jack.state], [["post reply to Jack"], "added"], "two taps add it once");
+  broken = true;
+  await assert.rejects(w.answerTodo(ann.id, true), /no net/);
+  assert.strictEqual(ann.state, "offered", "a failed add can be tried again");
+  await w.answerTodo(ann.id, false);
+  assert.deepStrictEqual([ann.state, added.length], ["no", 1]);
+  await assert.rejects(w.answerTodo("nope", true), /gone/);
+  fake.ask = plain;
+
   // off means off
   w.stop();
   assert.strictEqual(fake.stopped, 1);

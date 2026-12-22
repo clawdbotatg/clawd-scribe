@@ -38,7 +38,7 @@ cat >/dev/null
 
 class Glance extends EventEmitter {
   // screen: { ssh: "user@host", name }; state() -> what the page shows;
-  // act: { said(), look() }; run = spawn (tests)
+  // act: { said(), look(), todo(id, yes) }; run = spawn (tests)
   constructor(screen, { state, act, run = spawn, flags }) {
     super();
     this.screen = screen;
@@ -167,6 +167,11 @@ class Glance extends EventEmitter {
       if (req.method === "POST" && what === "said") return send(200, JSON.stringify({ text: await this.act.said() }));
       if (req.method === "POST" && what === "look") {
         await this.act.look();
+        return send(200, "{}");
+      }
+      const todo = req.method === "POST" && what.match(/^todo\/(\w+)\/(yes|no)$/);
+      if (todo) {
+        await this.act.todo(todo[1], todo[2] === "yes");
         return send(200, "{}");
       }
       if (req.method === "POST" && what === "hide") {

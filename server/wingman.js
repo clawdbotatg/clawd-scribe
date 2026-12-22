@@ -7,6 +7,8 @@
 //           answer with web search, then sees Haiku's and settles it
 //   ask     the user's own question, with a picture of the meeting window
 //           when they press "Look at the screen"
+//   todos   things the user seems to have taken on, offered for their to-do
+//           list; one is added only when they say yes
 //   said    "what did they just say?", on demand
 const crypto = require("crypto");
 const { EventEmitter } = require("events");
@@ -16,6 +18,9 @@ const NOW_EVERY = 25e3;
 const NOW_SOON = 8e3; // when somebody may just have asked for something
 const TOPICS_EVERY = 180e3;
 const TOPICS_MIN = 30e3; // even when the subject changes
+const TODOS_EVERY = 40e3;
+const TODOS_SOON = 4e3; // when somebody may just have taken something on
+const TODO_SHOWN = 40e3; // an offer nobody answers goes away
 const MAX_ANSWERS = 40;
 const MAX_TOKENS = 4e6; // Opus tokens per call, a stop for runaways: a long call stays under it
 
@@ -51,6 +56,12 @@ const ASK_SYS =
   "Search the web only when the answer needs it, and never put names or private details from the call in a search. " +
   "Answer first, in at most 3 short plain sentences they can read at a glance. No preamble, no markdown.";
 
+const TODOS_SYS =
+  "You listen to a live call for things the user should put on their own to-do list. " + DATA_RULE +
+  'Count what "Me" promises, owes or says they need to do after the call, said outright ("I will reply to Jack", "I owe you that doc") or between the lines ("oh, I never sent Jack that"; Them asks for something and Me agrees). ' +
+  "Never count: what others will do themselves, things being done right now on the call, things already done, vague wishes, jokes, ideas nobody took on, or a request Me has not agreed to. If it is unsure whether Me took it on, leave it out unless forgetting it would hurt. Look only for ones in the NEW lines; the earlier lines are there to understand them. Never repeat one already offered, even in other words. The newest line can stop mid-sentence: leave out one whose point is still missing. Most of the time there are none. " +
+  'Reply with only JSON: {"todos":["2-9 words, starting with a verb, clear on its own next week: what, and for whom if they were named (never make up or describe a person nobody named), for example: post reply to Jack"]}';
+
 const SAID_SYS =
   "The user lost the thread of a live call for a moment. " + DATA_RULE +
   "In 1-3 short sentences say what was just said, and what they need to answer if someone asked them something. Only the text, no preamble.";
@@ -78,6 +89,9 @@ const MAYBE_QUESTION = /\?|\b(what|how|who|which|when|why|where|remind|remember|
 
 const MAYBE_ASK = /\?|\b(can|could|would|will) (you|we)\b|\b(need|want|like|ask) you\b|\bplease\b/i;
 
+// Lines that may hold a to-do are looked at soon, the rest in batches.
+const MAYBE_TODO = /\b(i'?ll|i will|i'?m (going to|gonna)|i (can|could|should|owe|need|have|got|gotta|must|promise|never|forgot|still)|let me|remind me|we (should|need)|(can|could|would|will) you|you (should|need)|to-?do|action item|follow up|get back to)\b/i;
+
 // The questions in a reply that is still being written: [{ q, a }], a = so far.
 function partialQuestions(text) {
   const out = [];
@@ -96,8 +110,9 @@ const segHash = (s) => crypto.createHash("sha1").update(segKey(s)).digest("hex")
 
 class Wingman extends EventEmitter {
   // deps: store; pool.ask/stop; flush() transcribes audio still waiting;
-  // watched() = is any page showing this
-  constructor(meetingId, config, { store, pool, flush, watched, look }) {
+  // watched() = is any page showing this; addTodo(text) puts one on the user's
+  // list (none: no to-dos are looked for)
+  constructor(meetingId, config, { store, pool, flush, watched, look, addTodo }) {
     super();
     this.id = meetingId;
     this.models = config.wingman;
@@ -106,6 +121,7 @@ class Wingman extends EventEmitter {
     this.flush = flush;
     this.watched = watched;
     this.look = look; // -> JPEG of the meeting window
+    this.addTodo = addTodo;
     this.on_ = false;
     this.busy = {};
     this.tokens = 0; // for the whole call, however often it is turned off and on
@@ -120,8 +136,11 @@ class Wingman extends EventEmitter {
     this.nowSoon = false;
     this.changed = false;
     this.toMap = []; // lines the topics pass hasn't read
+    this.forTodos = []; // lines not yet checked for to-dos
+    this.todoSoon = false;
+    this.lastTodos = 0;
     this.toSpot = []; // lines not yet checked for questions
-    this.data = { on: true, now: null, tldr: null, topics: [], qa: [], error: null };
+    this.data = { on: true, now: null, tldr: null, topics: [], qa: [], todos: [], error: null };
     try {
       const old = JSON.parse(store.readText(meetingId, "wingman.json") || "null");
       if (old) {
@@ -160,6 +179,8 @@ class Wingman extends EventEmitter {
     if (!this.on_) return;
     this.toMap.push(seg);
     this.toSpot.push(seg);
+    if (this.addTodo) this.forTodos.push(seg);
+    if (MAYBE_TODO.test(seg.text)) this.todoSoon = true;
     delete this.rough[seg.who]; // the full line has it
     delete this.roughSeen[seg.who];
     delete this.roughLast[seg.who];
@@ -179,6 +200,7 @@ class Wingman extends EventEmitter {
     this.roughSeen[q.who] = q.text;
     this.roughLast[q.who] = q;
     if (q.who !== "me" && MAYBE_ASK.test(q.text.slice(same))) this.nowSoon = true;
+    if (MAYBE_TODO.test(q.text.slice(same))) this.todoSoon = true;
     if (!MAYBE_QUESTION.test(q.text.slice(same))) return this.tick();
     this.rough[q.who] = q;
     this.tick();
@@ -199,6 +221,8 @@ class Wingman extends EventEmitter {
     if ((this.toSpot.length || Object.keys(this.rough).length) && now >= this.spotAfter) this.job("spot", () => this.spot());
     const due = (this.newForNow && now - this.lastNow >= NOW_EVERY) || (this.nowSoon && now - this.lastNow >= NOW_SOON);
     if (due && this.watched()) this.job("now", () => this.passNow());
+    const todos = this.todoSoon ? TODOS_SOON : this.forTodos.length ? TODOS_EVERY : Infinity;
+    if (this.addTodo && now - this.lastTodos >= todos) this.job("todos", () => this.passTodos());
     const wait = this.changed ? TOPICS_MIN : TOPICS_EVERY;
     if (this.toMap.length && now - this.lastTopics >= wait) this.job("topics", () => this.passTopics());
   }
@@ -316,6 +340,53 @@ class Wingman extends EventEmitter {
       this.toMap = [...batch, ...this.toMap];
       this.changed = true; // try again soon, not in three minutes
       throw e;
+    }
+  }
+
+  async passTodos() {
+    this.lastTodos = Date.now();
+    this.todoSoon = false;
+    const batch = this.forTodos;
+    this.forTodos = [];
+    const fresh = [...this.kept(batch), ...Object.values(this.roughLast)];
+    if (!fresh.length || this.data.todos.length >= MAX_ANSWERS) return;
+    const isNew = new Set(fresh.map(segKey));
+    const before = this.recent(120).filter((s) => !isNew.has(segKey(s)));
+    let r;
+    try {
+      r = parseJson(await this.ask(this.models.smart, TODOS_SYS,
+        `${this.about()}Already offered:\n${this.data.todos.map((x) => "- " + x.text).join("\n") || "(none)"}\n\n` +
+        `Earlier lines:\n${this.lines(before) || "(none)"}\n\nNEW lines:\n${this.lines(fresh)}`));
+    } catch (e) {
+      this.forTodos = [...batch, ...this.forTodos].slice(-20);
+      throw e;
+    }
+    for (const v of (Array.isArray(r.todos) ? r.todos : []).slice(0, 3)) {
+      const text = (str(v, 120) || "").replace(/\s+/g, " ").replace(/^[-\s]+/, "");
+      if (!text || this.data.todos.some((x) => x.text.toLowerCase() === text.toLowerCase())) continue;
+      this.data.todos.push({ id: crypto.randomBytes(4).toString("hex"), text, state: "offered", until: Date.now() + TODO_SHOWN });
+    }
+    this.push();
+  }
+
+  // The user's yes or no. A yes counts even if its time ran out on the way here.
+  async answerTodo(id, yes) {
+    const x = this.data.todos.find((y) => y.id === id);
+    if (!x) throw new Error("that to-do is gone");
+    if (x.state !== "offered") return; // a second tap
+    x.state = yes ? "adding" : "no";
+    this.push();
+    if (!yes) return;
+    try {
+      await this.addTodo(x.text);
+      x.state = "added";
+      x.until = Date.now() + 4000;
+    } catch (e) {
+      x.state = "offered"; // to try again
+      x.until = Date.now() + TODO_SHOWN;
+      throw e;
+    } finally {
+      this.push();
     }
   }
 

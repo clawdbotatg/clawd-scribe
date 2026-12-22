@@ -44,4 +44,14 @@ li.cur { border-color: var(--gold); color: var(--text); }
 li b { display: block; color: var(--text); font-size: 27px; }
 li i { display: block; color: var(--gold); font-style: normal; }
 footer { display: flex; align-items: center; gap: 16px; }
-#said { margin-left: auto; }
+#said { margin-left: auto; flex: none; }
+#look { flex: none; }
+#todos { display: flex; flex: 1; gap: 16px; min-width: 0; }
+.todo { position: relative; overflow: hidden; flex: 0 1 100%; min-width: 0; min-height: 92px; display: flex; align-items: center; gap: 12px; padding: 8px 12px 14px 20px; background: #3a2d08; border: 2px solid var(--gold); border-radius: 16px; }
+.todo span { flex: 1; min-width: 0; font-size: 25px; line-height: 1.2; font-weight: 600; overflow-wrap: anywhere; }
+.todo small { display: block; font-size: 17px; color: var(--gold); }
+.todo button { min-height: 66px; padding: 0 24px; flex: none; }
+.todo .yes { background: var(--gold); border-color: var(--gold); color: #1d1605; }
+.todo i { position: absolute; left: 0; bottom: 0; height: 6px; width: 100%; background: var(--gold); transform-origin: left; animation: run-out linear forwards; }
+.todo.added { border-color: var(--line); background: var(--panel); }
+@keyframes run-out { to { transform: scaleX(0); } }

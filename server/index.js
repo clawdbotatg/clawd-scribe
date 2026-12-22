@@ -5,7 +5,7 @@ const https = require("https");
 const os = require("os");
 const fs = require("fs");
 const path = require("path");
-const { spawn } = require("child_process");
+const { execFile, spawn } = require("child_process");
 const { WebSocketServer } = require("ws");
 
 const store = require("./store");
@@ -477,6 +477,7 @@ function startWingman(meetingId) {
       if (!watcher || !watcher.watching) throw new Error("no meeting window in view (is the call's tab in front?)");
       return meetingPicture(config.watcher.patterns, watcher.lastFrameJpg);
     },
+    addTodo: Array.isArray(config.wingman.todoCommand) && config.wingman.todoCommand.length ? addTodo : null,
     watched: () => (glance && glance.watching()) || wssList.some((wss) => [...wss.clients].some((c) => c.readyState === 1 && !c.pageHidden)),
   });
   w.on("update", (data) => {
@@ -490,14 +491,25 @@ function startWingman(meetingId) {
   console.error("[wingman] on");
 }
 
+function addTodo(text) {
+  const [cmd, ...args] = config.wingman.todoCommand;
+  return new Promise((resolve, reject) => {
+    execFile(cmd, [...args, text], { timeout: 20e3, env: { ...process.env, TODO_VIA: "clawd-scribe" } }, (e, out, err) => {
+      if (!e) return resolve();
+      console.error("[wingman] to-do:", String(err || e.message).trim().slice(0, 200));
+      reject(new Error("couldn't add the to-do, try again"));
+    });
+  });
+}
+
 // The same panel, full screen on another Mac. Never in the way: if that Mac
 // can't be reached, the panel in the page is all there is.
 function startGlance(w) {
   const { screen } = config.wingman;
   if (!screen || !screen.ssh) return;
   glance = new Glance(screen, {
-    state: () => ({ ...w.data, title: store.getMeta(w.id).title }),
-    act: { said: () => w.said(), look: () => w.askOwn("", true) },
+    state: () => ({ ...w.data, title: store.getMeta(w.id).title, sent: Date.now() }),
+    act: { said: () => w.said(), look: () => w.askOwn("", true), todo: (id, yes) => w.answerTodo(id, yes) },
   });
   glance.on("status", (info) => broadcast({ type: "wingScreen", screen: info }));
   glance.show();
@@ -732,6 +744,7 @@ async function handle(req, res) {
       // POST /api/wingman/ask   { q, look }  the user's own question; look = with
       //                                  a picture of the meeting window
       // POST /api/wingman/said           "what did they just say?"
+      // POST /api/wingman/todo { id, yes }  put an offered to-do on the list, or not
       // POST /api/wingman/screen { on }  show/hide it on the second screen
       if (req.method === "POST" && parts[1] === "wingman") {
         const allowed = config.wingman.allowLan || fromThisMac(req);
@@ -746,6 +759,12 @@ async function handle(req, res) {
           if (!allowed) return refuse();
           if (!wingman || !wingman.on_) return json(res, 409, { error: "Wingman is off" });
           await wingman.askOwn(body.q, body.look === true);
+          return json(res, 200, { ok: true });
+        }
+        if (parts[2] === "todo") {
+          if (!allowed) return refuse();
+          if (!wingman || !wingman.on_) return json(res, 409, { error: "Wingman is off" });
+          await wingman.answerTodo(body.id, body.yes === true);
           return json(res, 200, { ok: true });
         }
         if (parts[2] === "screen") {

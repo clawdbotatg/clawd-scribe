@@ -54,8 +54,48 @@ function drawQa(qa) {
   if (held && held.isConnected) box.scrollTop += held.getBoundingClientRect().top - was;
 }
 
+// To-dos offered: the two newest, each until its time is up. Times are counted
+// from the server's clock, as this Mac's may be off.
+const todoKey = (x) => `${x.id} ${x.state} ${x.until}`;
+const ends = new Map(); // todoKey -> when it goes away, on this Mac's clock
+function drawTodos(todos = []) {
+  const live = todos.filter((x) => {
+    const key = todoKey(x);
+    if (!ends.has(key)) ends.set(key, Date.now() + x.until - data.sent);
+    return x.state === "adding" || (["offered", "added"].includes(x.state) && ends.get(key) > Date.now());
+  }).slice(-2);
+  const box = $("todos");
+  const keys = live.map(todoKey);
+  for (const n of [...box.children]) if (!keys.includes(n.dataset.key)) n.remove();
+  live.forEach((x, i) => {
+    if ([...box.children].some((n) => n.dataset.key === keys[i])) return;
+    const n = document.createElement("div");
+    n.className = "todo " + x.state;
+    n.dataset.key = keys[i];
+    const text = document.createElement("span");
+    const head = document.createElement("small");
+    head.textContent = x.state === "offered" ? "Add to your to-dos?" : x.state === "added" ? "✓ Added" : "Adding…";
+    text.append(head, x.text);
+    n.append(text);
+    if (x.state === "offered") {
+      for (const [cls, label] of [["yes", "Yes"], ["no", "No"]]) {
+        const b = document.createElement("button");
+        b.className = cls;
+        b.textContent = label;
+        b.onclick = () => post(`todo/${x.id}/${cls}`).catch((e) => fail(e.message));
+        n.append(b);
+      }
+      const bar = document.createElement("i");
+      bar.style.animationDuration = Math.max(0, ends.get(keys[i]) - Date.now()) + "ms";
+      n.append(bar);
+    }
+    box.insertBefore(n, box.children[i] || null);
+  });
+}
+
 function draw() {
   if (!data) return;
+  drawTodos(data.todos);
   const { qa, now, topics } = data;
   $("saidBox").hidden = said === null;
   set("saidText", said || "");
@@ -203,7 +243,7 @@ function connect() {
   };
 }
 connect();
-setInterval(draw, 2000); // goes back to the newest
+setInterval(draw, 1000); // goes back to the newest
 
 let idle;
 addEventListener("pointermove", () => {

@@ -135,6 +135,9 @@ const DEFAULTS = {
     // also show it full screen on another Mac (server/glance.js):
     // { "ssh": "user@that-mac.local", "name": "what to call it" }
     screen: null,
+    // offer to-dos heard on the call (yes/no buttons). The command that puts one
+    // on your list; the text is added as its last argument: ["/path/to/todo", "add"]
+    todoCommand: null,
   },
   // "Set up OBS teleprompter" (server/obs.js). The button shows when OBS is
   // installed. Port and password come from OBS's own settings unless set here.

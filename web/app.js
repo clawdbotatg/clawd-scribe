@@ -862,6 +862,25 @@ function syncWingman(live) {
   renderWingman();
 }
 
+// to-dos heard on the call, each offered until its time is up
+function renderWingTodos(on) {
+  const w = state.current && state.current.wingman;
+  const live = on && w ? (w.todos || []).filter((x) => x.state === "offered" && x.until > Date.now()) : [];
+  setHtml("wingTodos", live.map((x) => `<div class="wing-todo"><span>Add to your to-dos? <b>${esc(x.text)}</b></span>` +
+    `<button data-id="${esc(x.id)}" data-yes="1">Yes</button><button data-id="${esc(x.id)}">No</button></div>`).join(""));
+}
+setInterval(() => renderWingTodos($("wingBtn").classList.contains("on")), 1000);
+$("wingTodos").onclick = async (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  try {
+    await api("POST", "wingman/todo", { id: b.dataset.id, yes: !!b.dataset.yes });
+    if (b.dataset.yes) toast("Added to your to-dos");
+  } catch (e) {
+    toast(e.message);
+  }
+};
+
 // the second screen, if one is set up: where it stands, and a way to flip it
 function renderWingScreen(on) {
   const s = on ? state.wingScreen : null;
@@ -897,6 +916,7 @@ function renderWingman() {
   $("wingBody").classList.toggle("hidden", !on && !has);
   $("wingActs").classList.toggle("hidden", !on);
   renderWingScreen(on);
+  renderWingTodos(on);
   if (!w) return;
   $("wingError").classList.toggle("hidden", !w.error);
   $("wingError").textContent = w.error ? "Claude: " + w.error : "";
