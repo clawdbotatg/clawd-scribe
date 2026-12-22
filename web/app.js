@@ -862,12 +862,20 @@ function syncWingman(live) {
   renderWingman();
 }
 
+// the bar that runs down on anything that goes away by itself
+function runTimes(id) {
+  for (const i of $(id).querySelectorAll(".wing-time")) {
+    if (!i.style.animationDuration) i.style.animationDuration = Math.max(0, i.dataset.until - Date.now()) + "ms";
+  }
+}
+
 // to-dos heard on the call, each offered until its time is up
 function renderWingTodos(on) {
   const w = state.current && state.current.wingman;
   const live = on && w ? (w.todos || []).filter((x) => x.state === "offered" && x.until > Date.now()) : [];
   setHtml("wingTodos", live.map((x) => `<div class="wing-todo"><span>Add to your to-dos? <b>${esc(x.text)}</b></span>` +
-    `<button data-id="${esc(x.id)}" data-yes="1">Yes</button><button data-id="${esc(x.id)}">No</button></div>`).join(""));
+    `<button data-id="${esc(x.id)}" data-yes="1">Yes</button><button data-id="${esc(x.id)}">No</button><i class="wing-time" data-until="${Number(x.until)}"></i></div>`).join(""));
+  runTimes("wingTodos");
 }
 setInterval(() => renderWingTodos($("wingBtn").classList.contains("on")), 1000);
 $("wingNow").onclick = (ev) => {
@@ -931,8 +939,9 @@ function renderWingman() {
   setHtml("wingNow", !on ? "" : !n ? '<p class="wing-dim">Listening…</p>'
     : `<div class="wing-h">Now${n.topic ? " · " + esc(n.topic) : ""}<span id="wingAge"></span></div>` +
       `<p>${te(n.text || "")}</p>` +
-      (ask ? `<p class="wing-ask"><button id="wingAskHide" data-id="${esc(ask.id)}">Hide</button><b>${ask.until ? "They asked" : "Ask"}:</b> ${te(ask.text)}</p>${ask.more ? `<p>${te(ask.more)}</p>` : ""}` : '<p class="wing-dim">Nobody is asking you for anything.</p>') +
+      (ask ? `<p class="wing-ask"><button id="wingAskHide" data-id="${esc(ask.id)}">Hide</button><b>${ask.until ? "They asked" : "Ask"}:</b> ${te(ask.text)}</p>${ask.more ? `<p>${te(ask.more)}</p>` : ""}${ask.until ? `<i class="wing-time" data-until="${Number(ask.until)}"></i>` : ""}` : '<p class="wing-dim">Nobody is asking you for anything.</p>') +
       ((n.recent || []).length ? `<div class="wing-h">Recent</div><ul class="wing-recent">${n.recent.map((x) => `<li>${te(x)}</li>`).join("")}</ul>` : ""));
+  runTimes("wingNow");
   wingAge();
   // turned off or ended before the last lines were summarized: say so
   const end = state.current.transcript.reduce((m, s) => Math.max(m, s.end || s.t), 0);

@@ -19,8 +19,9 @@ button { font: inherit; font-weight: 600; color: var(--text); background: var(--
 button:active { background: var(--line); }
 button:disabled { opacity: .35; }
 #hide { min-height: 56px; width: 72px; padding: 0; color: var(--dim); }
-#ask { display: flex; align-items: center; gap: 24px; background: var(--gold); color: #1d1605; border-radius: 16px; padding: 14px 24px; font-size: 38px; line-height: 1.2; font-weight: 700; }
+#ask { position: relative; overflow: hidden; display: flex; align-items: center; gap: 24px; background: var(--gold); color: #1d1605; border-radius: 16px; padding: 14px 24px; font-size: 38px; line-height: 1.2; font-weight: 700; }
 #ask > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#ask .time { background: #1d1605; }
 #ask.settled { background: #a98a2b; }
 #askHide { flex: none; min-height: 76px; font-size: 26px; color: #1d1605; background: none; border-color: #1d1605; }
 #ask b { display: block; font-size: 20px; text-transform: uppercase; letter-spacing: .05em; }
@@ -69,6 +70,6 @@ footer { display: flex; align-items: center; gap: 16px; }
 .todo small { display: block; font-size: 17px; color: var(--gold); }
 .todo button { min-height: 66px; padding: 0 24px; flex: none; }
 .todo .yes { background: var(--gold); border-color: var(--gold); color: #1d1605; }
-.todo i { position: absolute; left: 0; bottom: 0; height: 6px; width: 100%; background: var(--gold); transform-origin: left; animation: run-out linear forwards; }
+.time { position: absolute; left: 0; bottom: 0; height: 6px; width: 100%; background: var(--gold); transform-origin: left; animation: run-out linear forwards; }
 .todo.added { border-color: var(--line); background: var(--panel); }
 @keyframes run-out { to { transform: scaleX(0); } }

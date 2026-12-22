@@ -70,6 +70,14 @@ function drawQa(qa) {
   if (held && held.isConnected) box.scrollTop += held.getBoundingClientRect().top - was;
 }
 
+// Everything that goes away by itself has this bar running down along its bottom.
+function timeBar(end) {
+  const bar = document.createElement("i");
+  bar.className = "time";
+  bar.style.animationDuration = Math.max(0, end - Date.now()) + "ms";
+  return bar;
+}
+
 // To-dos offered: the two newest, each until its time is up. Times are counted
 // from the server's clock, as this Mac's may be off.
 const todoKey = (x) => `${x.id} ${x.state} ${x.until}`;
@@ -101,10 +109,8 @@ function drawTodos(todos = []) {
         b.onclick = () => post(`todo/${x.id}/${cls}`).catch((e) => fail(e.message));
         n.append(b);
       }
-      const bar = document.createElement("i");
-      bar.style.animationDuration = Math.max(0, ends.get(keys[i]) - Date.now()) + "ms";
-      n.append(bar);
     }
+    if (x.state !== "adding") n.append(timeBar(ends.get(keys[i])));
     box.insertBefore(n, box.children[i] || null);
   });
 }
@@ -161,6 +167,13 @@ function draw() {
     set("askHead", ask.until ? "They wanted you to" : "They want you to");
     rich($("askText"), ask.text);
     rich($("askMore"), ask.more || "");
+    const key = ask.until ? `${ask.id} ${ask.until}` : "";
+    if ($("ask").dataset.time !== key) {
+      $("ask").dataset.time = key;
+      const old = $("ask").querySelector(".time");
+      if (old) old.remove();
+      if (key) $("ask").append(timeBar(Date.now() + ask.until - data.sent));
+    }
   }
   rich($("now"), (now && now.text) || "Listening…");
   const recent = (now && now.recent) || [];

@@ -284,7 +284,10 @@ button.record:hover { filter: brightness(1.1); }
 .wing-note { font-size: 12px; }
 .wing-note.wrong, #wingError { color: var(--red); }
 .wing-note a { color: inherit; }
-.wing-todo { display: flex; align-items: center; gap: 6px; border: 1px solid #b98d00; border-radius: 8px; background: #fffaf0; padding: 5px 9px; margin: 4px 0; }
+.wing-time { display: block; height: 3px; background: #e1ad01; transform-origin: left; animation: wing-time linear forwards; }
+.wing-todo .wing-time { position: absolute; left: 0; right: 0; bottom: 0; }
+@keyframes wing-time { to { transform: scaleX(0); } }
+.wing-todo { position: relative; overflow: hidden; display: flex; align-items: center; gap: 6px; border: 1px solid #b98d00; border-radius: 8px; background: #fffaf0; padding: 5px 9px; margin: 4px 0; }
 .wing-todo span { flex: 1; overflow-wrap: anywhere; }
 .wing-todo button { font-size: 12px; padding: 4px 12px; }
 #wingScreen { font-size: 12px; padding: 4px 12px; margin: 2px 0; }
