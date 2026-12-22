@@ -58,21 +58,26 @@ function draw() {
   set("now", (now && now.text) || "Listening…");
   $("tldrBox").hidden = !data.tldr;
   set("tldr", data.tldr || "");
-  $("topicsBox").hidden = !topics.length;
   const key = JSON.stringify(topics);
   if ($("topics").dataset.key !== key) {
     $("topics").dataset.key = key;
-    $("topics").replaceChildren(...topics.slice(-7).reverse().map((t, i) => {
+    const box = $("topicsBox");
+    const below = box.scrollHeight - box.scrollTop;
+    $("topics").replaceChildren(...topics.slice().reverse().map((t, i) => {
       const li = document.createElement("li");
       if (i === 0) li.className = "cur";
-      li.append(t.title);
+      const b = document.createElement("b");
+      b.textContent = t.title;
+      li.append(b, t.gist || "");
       if (t.outcome) {
         const out = document.createElement("i");
-        out.textContent = " → " + t.outcome;
+        out.textContent = "→ " + t.outcome;
         li.append(out);
       }
       return li;
     }));
+    // newest is on top: scrolled down, what is being read stays where it is
+    if (box.scrollTop > 0) box.scrollTop = box.scrollHeight - below;
   }
 }
 
@@ -96,6 +101,47 @@ addEventListener("pointerup", (e) => {
   from = null;
 });
 addEventListener("pointercancel", () => { from = null; });
+
+// macOS sends a finger on a touch screen as a mouse, which doesn't scroll:
+// drag the columns by hand, with a little glide after letting go.
+for (const el of [$("card"), $("sofar"), $("topicsBox")]) {
+  let y = null;
+  let speed = 0;
+  let when = 0;
+  let glide = 0;
+  el.addEventListener("pointerdown", (e) => {
+    cancelAnimationFrame(glide);
+    if (e.pointerType === "touch") return; // scrolls by itself
+    y = e.clientY;
+    speed = 0;
+    when = e.timeStamp;
+  });
+  addEventListener("pointermove", (e) => {
+    if (y === null) return;
+    const dy = y - e.clientY;
+    el.scrollTop += dy;
+    const dt = Math.max(1, e.timeStamp - when);
+    speed = 0.6 * (dy / dt) + 0.4 * speed; // px per ms
+    y = e.clientY;
+    when = e.timeStamp;
+  });
+  const end = (e) => {
+    if (y === null) return;
+    y = null;
+    if (e.timeStamp - when > 80) return; // held still first
+    let last = performance.now();
+    const roll = (now) => {
+      const dt = now - last;
+      last = now;
+      el.scrollTop += speed * dt;
+      speed *= Math.exp(-dt / 300);
+      if (Math.abs(speed) > 0.03) glide = requestAnimationFrame(roll);
+    };
+    glide = requestAnimationFrame(roll);
+  };
+  addEventListener("pointerup", end);
+  addEventListener("pointercancel", end);
+}
 
 let errorTimer;
 function fail(text) {
