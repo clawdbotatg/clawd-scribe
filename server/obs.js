@@ -44,7 +44,7 @@ const obsInstalled = () => fs.existsSync(OBS_CONFIG);
 // a call count first: its title, then Chrome's 🔊, then the usual score.
 function pickMeeting(candidates) {
   const rank = (c) => [
-    /^meet\s*[-–—]\s|\bzoom (meeting|webinar)\b/i.test(c.title) ? 1 : 0,
+    /^meet\s*[-–—]\s|\|\s*jitsi meet\b|\bzoom (meeting|webinar)\b/i.test(c.title) ? 1 : 0,
     c.title.includes("🔊") ? 1 : 0,
     c.score, c.area,
   ];

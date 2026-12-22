@@ -136,6 +136,8 @@ async function run(over, meeting = { id: 7, title: "Meet - demo" }) {
   assert.strictEqual(pick(win("Meet the team 🔊", 2, 900), win("Meet - demo", 2)), "Meet - demo");
   assert.strictEqual(pick(win("Meet - old", 2, 900), win("Meet - now 🔊", 2)), "Meet - now 🔊");
   assert.strictEqual(pick(win("Zoom Workplace", 6, 900), win("Zoom Meeting", 6)), "Zoom Meeting");
+  assert.strictEqual(pick(win("Zoom Workplace", 6, 900), win("Standup | Jitsi Meet", 2)), "Standup | Jitsi Meet");
+  assert.strictEqual(pick(win("Jitsi Meet", 2, 900), win("Meet - demo", 2)), "Meet - demo"); // Jitsi's start page
   assert.strictEqual(pick(), undefined);
 
   // no meeting, or no teleprompter display: nothing in OBS is changed
