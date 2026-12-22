@@ -166,6 +166,10 @@ function speakerName(key) {
 
 // keepScroll: stay where the reader is (deleting lines near the top);
 // otherwise follow the newest line, as live transcription always has.
+function scrolledBack() {
+  const el = $("transcript");
+  return el.scrollHeight - el.scrollTop - el.clientHeight > 120;
+}
 function renderTranscript({ keepScroll = false } = {}) {
   const el = $("transcript");
   const top = el.scrollTop;
@@ -833,6 +837,14 @@ function setHtml(id, html) {
   el.innerHTML = html;
 }
 
+// live = the server's word on what is on now ({ meetingId, data } or null)
+function syncWingman(live) {
+  if (!state.current) return;
+  if (live && live.meetingId === state.current.meta.id) state.current.wingman = live.data;
+  else if (state.current.wingman) state.current.wingman.on = false;
+  renderWingman();
+}
+
 function renderWingman() {
   if (!state.current) return;
   const live = state.recording && state.current.meta.id === state.recordingMeetingId;
@@ -857,7 +869,11 @@ function renderWingman() {
       `<p>${esc(n.text || "")}</p>` +
       (n.ask ? `<p class="wing-ask"><b>Ask:</b> ${esc(n.ask)}</p>` : '<p class="wing-dim">Nobody is asking you for anything.</p>'));
   wingAge();
-  setHtml("wingTldr", w.tldr ? `<div class="wing-h">TLDR</div><p>${esc(w.tldr)}</p>` : "");
+  // turned off or ended before the last lines were summarized: say so
+  const end = state.current.transcript.reduce((m, s) => Math.max(m, s.end || s.t), 0);
+  const part = !on && w.coveredTo != null && end - w.coveredTo > 5
+    ? `<p class="wing-dim">Covers up to ${fmtTime(w.coveredTo)} of ${fmtTime(end)}.</p>` : "";
+  setHtml("wingTldr", w.tldr ? `<div class="wing-h">TLDR</div><p>${esc(w.tldr)}</p>${part}` : "");
   setHtml("wingTopics", w.topics.map((t, i) => {
     const cur = on && i === w.topics.length - 1;
     return `<button class="wing-topic${cur ? " cur" : ""}" data-t="${Number(t.t) || 0}"><span class="ts">${fmtTime(Number(t.t) || 0)}</span>` +
@@ -865,7 +881,7 @@ function renderWingman() {
   }).join(""));
   setHtml("wingQa", w.qa.length ? '<div class="wing-h">Questions</div>' + w.qa.slice().reverse().map((x) => {
     const note = x.state === "checking" ? "quick answer, checking…"
-      : x.state === "checked" ? (x.wrong ? "corrected: the quick answer was wrong" : "✓ checked") : "quick answer, not checked";
+      : x.state === "checked" ? (x.wrong ? "corrected: the quick answer was wrong" : "✓ second look agrees") + (x.searched ? " · searched the web" : " · no web search") : "quick answer, not checked";
     const link = /^https?:\/\//i.test(x.url || "") ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">source</a>` : "";
     return `<div class="wing-qa"><span class="ts">${fmtTime(x.t)}</span><b>${esc(x.q)}</b><p>${esc(x.a || "…")}</p>` +
       `<span class="wing-note${x.wrong ? " wrong" : ""}">${note}${link}</span></div>`;
@@ -889,7 +905,7 @@ $("wingBtn").onclick = async () => {
   const on = !$("wingBtn").classList.contains("on");
   $("wingBtn").disabled = true;
   try {
-    await api("POST", "wingman", { on });
+    syncWingman((await api("POST", "wingman", { on, meetingId: state.current.meta.id })).wingman);
     if (!on) wingSaid(null);
   } catch (e) {
     toast(e.message);
@@ -948,6 +964,7 @@ function handleWS(msg) {
       }
       updateRecUI();
       if (msg.watcher) handleWS({ type: "watcher", ...msg.watcher });
+      if ("wingman" in msg) syncWingman(msg.wingman);
       if ("captureDead" in msg) {
         state.captureDead = msg.captureDead;
         renderPermBtn();
@@ -969,9 +986,7 @@ function handleWS(msg) {
     case "segment":
       if (state.current && state.current.meta.id === msg.meetingId) {
         state.current.transcript.push(msg.segment);
-        // follow the call, unless the reader has scrolled back
-        const tr = $("transcript");
-        renderTranscript({ keepScroll: tr.scrollHeight - tr.scrollTop - tr.clientHeight > 120 });
+        renderTranscript({ keepScroll: scrolledBack() });
         // a rebuild would eat a name being typed into a chip
         if (!$("speakers").contains(document.activeElement)) renderSpeakers();
       }
@@ -1019,7 +1034,7 @@ function handleWS(msg) {
     case "speakersUpdated":
       if (state.current && state.current.meta.id === msg.meetingId) {
         state.current.meta.speakers = msg.speakers;
-        renderTranscript();
+        renderTranscript({ keepScroll: scrolledBack() });
         renderSpeakers();
       }
       break;

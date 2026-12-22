@@ -128,6 +128,7 @@ const DEFAULTS = {
   // path) has CLAUDE_TOKEN_<NAME>=<`claude setup-token`> lines, one per plan.
   wingman: {
     tokensFile: null,
+    allowLan: false, // true = other devices on the network may turn it on too
     claudeBin: null, // default: the installed `claude`
     fast: "claude-haiku-5-5", // spots questions, gives the quick answer
     smart: "claude-opus-5-6", // everything else

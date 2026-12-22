@@ -2,7 +2,7 @@
 // Tokens (`claude setup-token`) are read from config.wingman.tokensFile, lines
 // of CLAUDE_TOKEN_<NAME>=…, and are never copied, logged or put on a command line.
 //
-// Which plan pays: the one with room left whose week resets soonest (what it
+// Never spends a plan's last 1%. Which plan pays: the one with room left whose week resets soonest (what it
 // has left is lost at the reset). Picked again for every question, so a plan
 // running out mid-call just means the next question goes to another one.
 const { spawn } = require("child_process");
@@ -55,7 +55,7 @@ function pickAccount(accounts, current, now = Date.now()) {
   // Nothing comfortable: a plan we couldn't read, then whatever is least full.
   return (
     open.find((a) => !a.windows) ||
-    open.filter((a) => usedNow(a, now) < 1).sort((x, y) => usedNow(x, now) - usedNow(y, now))[0] ||
+    open.filter((a) => usedNow(a, now) < LEAVE_AT).sort((x, y) => usedNow(x, now) - usedNow(y, now))[0] ||
     null
   );
 }
@@ -98,6 +98,7 @@ class ClaudePool {
     this.current = null;
     this.checkedAt = 0;
     this.running = new Set();
+    this.stopped = false;
     this.accounts = readTokens(cfg.tokensFile);
   }
 
@@ -128,6 +129,8 @@ class ClaudePool {
     if (!this.checkedAt) await this.refresh();
     else this.refresh().catch(() => {});
     for (let i = 0; i <= this.accounts.length; i++) {
+      // turned off while we waited: nothing may be sent any more
+      if (this.stopped) throw new Error("stopped");
       const acct = pickAccount(this.accounts, this.current);
       if (!acct) break;
       if (this.current !== acct.name) {
@@ -180,6 +183,7 @@ class ClaudePool {
   read(acct, out, err, signal) {
     let result = null;
     let limit = null;
+    let searched = false; // did it really use the web
     for (const line of out.split("\n")) {
       let j;
       try {
@@ -188,6 +192,8 @@ class ClaudePool {
         continue;
       }
       if (j.type === "result") result = j;
+      const blocks = j.type === "assistant" && j.message && j.message.content;
+      if (Array.isArray(blocks) && blocks.some((b) => b.type === "tool_use" && /^Web(Search|Fetch)$/.test(b.name))) searched = true;
       if (j.type === "rate_limit_event") limit = j.rate_limit_info || null;
     }
     // every reply says how full the plan is
@@ -200,7 +206,7 @@ class ClaudePool {
     if (result && !result.is_error && result.result) {
       const u = result.usage || {};
       const tokens = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.output_tokens || 0);
-      return { ok: true, text: result.result, tokens };
+      return { ok: true, text: result.result, tokens, searched };
     }
     const msg = String((result && result.result) || err || (signal ? "timed out" : "no reply")).trim().slice(0, 300);
     if ((limit && limit.status === "rejected") || /(usage|rate|session|weekly|hit your).{0,20}limit|\b429\b/i.test(msg)) {
@@ -210,7 +216,9 @@ class ClaudePool {
     return { ok: false, error: msg };
   }
 
+  // For good: a new pool is made each time Wingman is turned on.
   stop() {
+    this.stopped = true;
     for (const p of this.running) p.kill("SIGKILL");
   }
 }

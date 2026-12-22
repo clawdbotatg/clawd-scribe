@@ -43,6 +43,9 @@ const until = async (fn, what) => {
   assert.strictEqual(pick([acct("a", 0, 0.985, 5), acct("b", 0, 0.975, 50)]), "b");
   assert.strictEqual(pick([acct("a", 0, 1, 5), acct("b", 1, 0.5, 5)]), undefined);
 
+  // the last 1% is never spent, even with nothing else left
+  assert.strictEqual(pick([acct("a", 0, 0.995, 5), acct("b", 0, 0.999, 50)]), undefined);
+
   // a fake `claude`: plan "one" is used up, "two" is signed out, "three" works
   const tokens = path.join(dir, "tokens.env");
   fs.writeFileSync(tokens, "OTHER=x\nCLAUDE_TOKEN_ONE=t1\nCLAUDE_TOKEN_TWO='t2'\nCLAUDE_WATCH_NO=t9\nCLAUDE_TOKEN_THREE_B=t3\n");
@@ -88,6 +91,23 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   });
   await Promise.all([early.ask({ model: "m", system: "s", prompt: "x" }), early.ask({ model: "m", system: "s", prompt: "y" })]);
   assert.deepStrictEqual(fs.readFileSync(log, "utf8").trim().split("\n").slice(4).map((l) => JSON.parse(l).t), ["t3", "t3"]);
+
+  // turned off while the first usage check is still running: nothing launches
+  let usageDone;
+  const late = new ClaudePool({ tokensFile: tokens, claudeBin: bin }, dir, {
+    usage: () => new Promise((r) => (usageDone = () => r({ dead: false, windows: null }), setTimeout(usageDone, 40))),
+  });
+  const before = fs.readFileSync(log, "utf8").length;
+  const pending = late.ask({ model: "m", system: "s", prompt: "must not leave" });
+  late.stop();
+  await assert.rejects(pending, /stopped/);
+  assert.strictEqual(fs.readFileSync(log, "utf8").length, before);
+
+  // web use is read from what it did, not from what it says
+  const used = (name) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name }] } }) + "\n" +
+    JSON.stringify({ type: "result", result: "ok" });
+  assert.strictEqual(pool.read({}, used("WebSearch"), "", null).searched, true);
+  assert.strictEqual(pool.read({}, JSON.stringify({ type: "result", result: "I searched" }), "", null).searched, false);
 
   assert.strictEqual(parseClock("1:02:03", 0), 3723);
   assert.strictEqual(parseClock("soon", 7), 7);
@@ -142,6 +162,12 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   w.toMap.push(seg(60, "Kept."));
   await assert.rejects(w.passTopics());
   assert.strictEqual(w.toMap.length, 1);
+  // same for lines waiting to be checked for questions
+  w.toSpot.push(seg(65, "Asked during an outage?"));
+  await assert.rejects(w.spot());
+  assert.strictEqual(w.toSpot.length, 1);
+  assert.ok(w.spotAfter > Date.now(), "retried after a pause, not in a loop");
+  w.spotAfter = 0;
   fake.ask = ask;
 
   // a question: quick answer at once, the checked one replaces it
@@ -172,6 +198,17 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   await new Promise((r) => setTimeout(r, 50));
   assert.strictEqual(sent.length, n, "nothing is sent after it is turned off");
   assert.strictEqual(JSON.parse(store.readText(m.id, "wingman.json")).on, false);
+
+  // on again in the same call: the token count goes on, and only lines the
+  // outline hasn't read are pending, even one that starts at the same second
+  seg(50, "Same second, other channel.", "me");
+  const again = new Wingman(m.id, { wingman: { fast: "F", smart: "S" } }, { store, pool: { stop() {}, ask: () => new Promise(() => {}) }, flush: async () => {}, watched: () => false });
+  assert.strictEqual(again.tokens, w.tokens);
+  assert.ok(again.tokens > 0);
+  const waiting = store.getTranscript(m.id).filter((s) => !again.mapped.has(require("crypto").createHash("sha1").update(`${s.t}|${s.who}|${s.text}`).digest("hex").slice(0, 12))).map((s) => s.text);
+  assert.ok(waiting.includes("Same second, other channel.") && !waiting.includes("Two roles."));
+  again.tokens = 3e6;
+  assert.throws(() => again.start(), /token limit/);
 
   fs.rmSync(dir, { recursive: true, force: true });
   console.log("test_wingman: ok");

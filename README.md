@@ -129,7 +129,8 @@ Claude; looked-up questions go to web search. Audio is never sent.
 It runs the `claude` CLI on your own subscription. Put one `claude setup-token` per
 plan in a private file as `CLAUDE_TOKEN_<NAME>=…` lines and set its path as
 `wingman.tokensFile` in `data/config.json`. With several plans it uses the one with
-room left whose week resets soonest, and moves to the next when one runs out.
+room left whose week resets soonest, and moves to the next when one runs out. Only
+the Mac that is recording can turn it on, unless you set `wingman.allowLan`.
 
 **Calendar.** When you hit Record on an untitled meeting, the daemon reads your
 Google Calendar out of your **real, logged-in Chrome**, through the

@@ -454,24 +454,39 @@ async function runGenerate(id) {
 }
 
 // --- Claude Wingman (server/wingman.js): only ever turned on by its button ---
-function startWingman() {
-  if (!recorder || !activeMeeting) throw new Error("Wingman works during a recording");
+// meetingId: the call the page was showing, so a late click can't reach the next one
+function startWingman(meetingId) {
+  if (!recorder || !activeMeeting || activeMeeting.id !== meetingId) throw new Error("that call is not being recorded any more");
   if (wingman && wingman.on_) return;
   const pool = new ClaudePool(config.wingman, store.DATA_DIR);
   if (!pool.accounts.length) throw new Error("no Claude tokens: set wingman.tokensFile in data/config.json");
   pool.refresh(); // so the first question doesn't wait for it
   const id = activeMeeting.id;
   const rec = recorder;
-  wingman = new Wingman(id, config, {
+  const w = new Wingman(id, config, {
     store,
     pool,
     // a transcription backlog must not hang the button
     flush: () => Promise.race([rec.flushNow(), new Promise((r) => setTimeout(r, 8000))]),
     watched: () => wssList.some((wss) => [...wss.clients].some((c) => c.readyState === 1 && !c.pageHidden)),
   });
-  wingman.on("update", (data) => broadcast({ type: "wingman", meetingId: id, data }));
+  w.on("update", (data) => broadcast({ type: "wingman", meetingId: id, data }));
+  w.start();
+  wingman = w;
   console.error("[wingman] on");
-  wingman.start();
+}
+
+// Turning it on sends the call to Claude on the owner's plan. The server is
+// open to the LAN without a login, so by default only this Mac may do that.
+function fromThisMac(req) {
+  const ip = (req.socket.remoteAddress || "").replace(/^::ffff:/, "");
+  if (ip === "::1" || ip.startsWith("127.")) return true;
+  return Object.values(os.networkInterfaces()).flat().some((n) => n && n.address === ip);
+}
+
+// What a page needs to show the right thing after a reload or a lost connection.
+function wingmanState() {
+  return wingman && wingman.on_ ? { meetingId: wingman.id, data: wingman.data } : null;
 }
 
 function stopWingman() {
@@ -675,17 +690,22 @@ async function handle(req, res) {
       if (req.method === "POST" && parts[1] === "record" && parts[2] === "stop") {
         return json(res, 200, (await stopRecording()) || {});
       }
-      // POST /api/wingman  { on }        turn it on/off for this recording
+      // POST /api/wingman  { on, meetingId }  turn it on/off for this recording
       // POST /api/wingman/said           "what did they just say?"
       if (req.method === "POST" && parts[1] === "wingman") {
+        const allowed = config.wingman.allowLan || fromThisMac(req);
+        const refuse = () => json(res, 403, { error: "Wingman can only be used from the Mac that is recording (wingman.allowLan in data/config.json)" });
         if (parts[2] === "said") {
-          if (!wingman) return json(res, 409, { error: "Wingman is off" });
+          if (!allowed) return refuse();
+          if (!wingman || !wingman.on_) return json(res, 409, { error: "Wingman is off" });
           return json(res, 200, { text: await wingman.said() });
         }
         const body = await readBody(req);
-        if (body.on === true) startWingman();
-        else stopWingman();
-        return json(res, 200, { on: !!wingman });
+        if (body.on === true) {
+          if (!allowed) return refuse();
+          startWingman(body.meetingId);
+        } else stopWingman(); // anyone may turn it off
+        return json(res, 200, { wingman: wingmanState() });
       }
       // POST /api/phone/audio?meeting=<id> — raw 16 kHz mono s16le from the
       // phone page. 409 tells the phone its recording is over.
@@ -741,6 +761,7 @@ async function handle(req, res) {
           try {
             m.wingman = JSON.parse(store.readText(id, "wingman.json") || "null");
           } catch {}
+          if (m.wingman) delete m.wingman.mapped; // bookkeeping
           if (m.wingman) m.wingman.on = !!wingman && wingman.on_ && wingman.id === id;
           return json(res, 200, m);
         }
@@ -867,6 +888,7 @@ function attachWs(srv) {
         meeting: activeMeeting,
         watcher: watcherStatus,
         captureDead,
+        wingman: wingmanState(),
       })
     );
   });

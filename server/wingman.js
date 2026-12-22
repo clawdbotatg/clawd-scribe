@@ -5,12 +5,13 @@
 //   qa      open questions: Haiku answers at once, Opus works out its own
 //           answer with web search, then sees Haiku's and settles it
 //   said    "what did they just say?", on demand
+const crypto = require("crypto");
 const { EventEmitter } = require("events");
 const { speakerLabel } = require("./summarize");
 
 const NOW_EVERY = 25e3;
 const TOPICS_EVERY = 180e3;
-const TOPICS_MIN = 60e3; // even when the subject changes
+const TOPICS_MIN = 30e3; // even when the subject changes
 const MAX_ANSWERS = 40;
 const MAX_TOKENS = 2e6; // Opus tokens per call; a 3-hour call needs about half
 
@@ -64,6 +65,7 @@ function parseJson(text) {
 
 const str = (v, max = 400) => (typeof v === "string" && v.trim() && v.trim() !== "null" ? v.trim().slice(0, max) : null);
 const segKey = (s) => `${s.t}|${s.who}|${s.text}`;
+const segHash = (s) => crypto.createHash("sha1").update(segKey(s)).digest("hex").slice(0, 12);
 
 class Wingman extends EventEmitter {
   // deps: store; pool.ask/stop; flush() transcribes audio still waiting;
@@ -78,7 +80,9 @@ class Wingman extends EventEmitter {
     this.watched = watched;
     this.on_ = false;
     this.busy = {};
-    this.tokens = 0;
+    this.tokens = 0; // for the whole call, however often it is turned off and on
+    this.mapped = new Set(); // lines the outline covers
+    this.spotAfter = 0;
     this.lastNow = 0;
     this.lastTopics = 0;
     this.newForNow = false;
@@ -88,16 +92,21 @@ class Wingman extends EventEmitter {
     this.data = { on: true, now: null, tldr: null, topics: [], qa: [], error: null };
     try {
       const old = JSON.parse(store.readText(meetingId, "wingman.json") || "null");
-      if (old) this.data = { ...this.data, ...old, on: true, error: null };
+      if (old) {
+        const { tokens, mapped, ...data } = old;
+        this.tokens = tokens || 0;
+        this.mapped = new Set(mapped || []);
+        this.data = { ...this.data, ...data, on: true, error: null };
+      }
       for (const x of this.data.qa) if (x.state !== "checked") x.state = "quick-only";
     } catch {}
   }
 
   start() {
+    if (this.tokens > MAX_TOKENS) throw new Error("this call reached its token limit");
     this.on_ = true;
     // turned on mid-call: the outline covers the call from its beginning
-    const mapped = this.data.mappedTo == null ? -1 : this.data.mappedTo;
-    this.toMap = this.store.getTranscript(this.id).filter((s) => s.t > mapped);
+    this.toMap = this.store.getTranscript(this.id).filter((s) => !this.mapped.has(segHash(s)));
     this.newForNow = this.toMap.length > 0;
     this.changed = this.newForNow;
     this.timer = setInterval(() => this.tick(), 2000);
@@ -125,7 +134,7 @@ class Wingman extends EventEmitter {
 
   push() {
     try {
-      this.store.writeText(this.id, "wingman.json", JSON.stringify(this.data, null, 2));
+      this.store.writeText(this.id, "wingman.json", JSON.stringify({ ...this.data, tokens: this.tokens, mapped: [...this.mapped] }));
     } catch (e) {
       console.error("[wingman] save:", e.message);
     }
@@ -135,7 +144,7 @@ class Wingman extends EventEmitter {
   tick() {
     if (!this.on_) return;
     const now = Date.now();
-    if (this.toSpot.length) this.job("spot", () => this.spot());
+    if (this.toSpot.length && now >= this.spotAfter) this.job("spot", () => this.spot());
     if (this.newForNow && now - this.lastNow >= NOW_EVERY && this.watched()) this.job("now", () => this.passNow());
     const wait = this.changed ? TOPICS_MIN : TOPICS_EVERY;
     if (this.toMap.length && now - this.lastTopics >= wait) this.job("topics", () => this.passTopics());
@@ -163,7 +172,11 @@ class Wingman extends EventEmitter {
     }
   }
 
-  async ask(model, system, prompt, opts = {}) {
+  async ask(model, system, prompt, opts) {
+    return (await this.reply(model, system, prompt, opts)).text;
+  }
+
+  async reply(model, system, prompt, opts = {}) {
     if (!this.on_) throw new Error("wingman is off");
     const r = await this.pool.ask({ model, system, prompt, ...opts });
     if (!this.on_) throw new Error("wingman is off");
@@ -173,7 +186,7 @@ class Wingman extends EventEmitter {
       this.data.error = "Turned off: this call reached its token limit.";
       this.push();
     }
-    return r.text;
+    return r;
   }
 
   // Lines the user deleted must not be sent.
@@ -241,11 +254,12 @@ class Wingman extends EventEmitter {
         .filter((t) => t.title);
       if (fresh.length) this.data.topics = [...done, ...fresh]; // finished topics never change
       this.data.tldr = str(r.tldr, 800) || this.data.tldr;
-      this.data.mappedTo = Math.max(...segs.map((s) => s.t));
+      for (const s of segs) this.mapped.add(segHash(s));
+      this.data.coveredTo = Math.max(this.data.coveredTo || 0, ...segs.map((s) => s.end || s.t));
       this.push();
     } catch (e) {
       this.toMap = [...batch, ...this.toMap];
-      this.changed = true; // again in a minute, not three
+      this.changed = true; // try again soon, not in three minutes
       throw e;
     }
   }
@@ -256,9 +270,17 @@ class Wingman extends EventEmitter {
     if (!fresh.length || this.data.qa.length >= MAX_ANSWERS) return;
     const isNew = new Set(fresh.map(segKey));
     const before = this.recent(90).filter((s) => !isNew.has(segKey(s)));
-    const r = parseJson(await this.ask(this.models.fast, SPOT_SYS,
+    let r;
+    try {
+      r = parseJson(await this.ask(this.models.fast, SPOT_SYS,
       `${this.about()}Already listed:\n${this.data.qa.slice(-10).map((x) => "- " + x.q).join("\n") || "(none)"}\n\n` +
       `Earlier lines:\n${this.lines(before) || "(none)"}\n\nNEW lines:\n${this.lines(fresh)}`));
+    } catch (e) {
+      // look at them again shortly; after a long outage only the latest matter
+      this.toSpot = [...fresh, ...this.toSpot].slice(-12);
+      this.spotAfter = Date.now() + 8000;
+      throw e;
+    }
     for (const x of (Array.isArray(r.questions) ? r.questions : []).slice(0, 2)) {
       const q = str(x.q, 300);
       if (!q || this.data.qa.some((y) => y.q.toLowerCase() === q.toLowerCase())) continue;
@@ -271,13 +293,14 @@ class Wingman extends EventEmitter {
 
   async check(item) {
     try {
-      const careful = await this.ask(this.models.smart, ANSWER_SYS, `Question: ${item.q}`, { web: true, timeoutMs: 60000 });
+      const { text: careful, searched } = await this.reply(this.models.smart, ANSWER_SYS, `Question: ${item.q}`, { web: true, timeoutMs: 60000 });
       const r = parseJson(await this.ask(this.models.smart, SETTLE_SYS,
         `Question: ${item.q}\n\nQuick answer: ${item.a || "(none)"}\n\nCareful answer: ${careful}`));
       const url = str(r.url, 500);
       item.a = str(r.a, 600) || item.a;
       item.url = url && /^https?:\/\//i.test(url) && careful.includes(url) ? url : null;
       item.wrong = r.wrong === true;
+      item.searched = searched === true;
       item.state = "checked";
     } catch (e) {
       if (this.on_) console.error("[wingman] answer:", e.message);
