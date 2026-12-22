@@ -15,6 +15,7 @@ const { Recorder } = require("./recorder");
 const { generateNotes } = require("./summarize");
 const { ClaudePool, readTokens } = require("./claude");
 const { Wingman } = require("./wingman");
+const { Glance, checkScreen } = require("./glance");
 const { meetingPicture } = require("./screen");
 const { setupTeleprompter, obsInstalled } = require("./obs");
 const { sttInstalled } = require("./transcribe");
@@ -48,6 +49,7 @@ let watcherStatus = null; // last watcher status, so reloads can re-show the bad
 let chatWatcher = null; // active ChatWatcher (the call's Meet chat) or null
 let activeMeeting = null;
 let wingman = null; // Claude Wingman while it is on for this recording, else null
+let glance = null; // Wingman's second screen (config.wingman.screen), else null
 let autoStop = { farSide: false, heardThem: false, lastThemAt: 0 }; // see server/autostop.js
 let autoStopTimer = null;
 let captureDead = null; // { since, reason, kind: "permission"|"display" } while capture is known broken
@@ -475,13 +477,30 @@ function startWingman(meetingId) {
       if (!watcher || !watcher.watching) throw new Error("no meeting window in view (is the call's tab in front?)");
       return meetingPicture(config.watcher.patterns, watcher.lastFrameJpg);
     },
-    watched: () => wssList.some((wss) => [...wss.clients].some((c) => c.readyState === 1 && !c.pageHidden)),
+    watched: () => (glance && glance.watching()) || wssList.some((wss) => [...wss.clients].some((c) => c.readyState === 1 && !c.pageHidden)),
   });
-  w.on("update", (data) => broadcast({ type: "wingman", meetingId: id, data }));
+  w.on("update", (data) => {
+    broadcast({ type: "wingman", meetingId: id, data });
+    if (glance) glance.push();
+  });
   w.start();
   wingman = w;
+  startGlance(w);
   rec.quick = true;
   console.error("[wingman] on");
+}
+
+// The same panel, full screen on another Mac. Never in the way: if that Mac
+// can't be reached, the panel in the page is all there is.
+function startGlance(w) {
+  const { screen } = config.wingman;
+  if (!screen || !screen.ssh) return;
+  glance = new Glance(screen, {
+    state: () => ({ ...w.data, title: store.getMeta(w.id).title }),
+    act: { said: () => w.said(), look: () => w.askOwn("", true) },
+  });
+  glance.on("status", (info) => broadcast({ type: "wingScreen", screen: info }));
+  glance.show();
 }
 
 // Turning it on sends the call to Claude on the owner's plan. The server is
@@ -494,7 +513,7 @@ function fromThisMac(req) {
 
 // What a page needs to show the right thing after a reload or a lost connection.
 function wingmanState() {
-  return wingman && wingman.on_ ? { meetingId: wingman.id, data: wingman.data } : null;
+  return wingman && wingman.on_ ? { meetingId: wingman.id, data: wingman.data, screen: glance && glance.info() } : null;
 }
 
 function stopWingman() {
@@ -502,6 +521,8 @@ function stopWingman() {
   const w = wingman;
   wingman = null;
   w.stop();
+  if (glance) glance.hide();
+  glance = null;
   if (recorder) {
     recorder.quick = false;
     recorder.stopQuick();
@@ -711,6 +732,7 @@ async function handle(req, res) {
       // POST /api/wingman/ask   { q, look }  the user's own question; look = with
       //                                  a picture of the meeting window
       // POST /api/wingman/said           "what did they just say?"
+      // POST /api/wingman/screen { on }  show/hide it on the second screen
       if (req.method === "POST" && parts[1] === "wingman") {
         const allowed = config.wingman.allowLan || fromThisMac(req);
         const refuse = () => json(res, 403, { error: "Wingman can only be used from the Mac that is recording (wingman.allowLan in data/config.json)" });
@@ -725,6 +747,13 @@ async function handle(req, res) {
           if (!wingman || !wingman.on_) return json(res, 409, { error: "Wingman is off" });
           await wingman.askOwn(body.q, body.look === true);
           return json(res, 200, { ok: true });
+        }
+        if (parts[2] === "screen") {
+          if (!allowed) return refuse();
+          if (!glance) return json(res, 409, { error: "Wingman is off" });
+          if (body.on === true) glance.show();
+          else glance.hide();
+          return json(res, 200, { screen: glance.info() });
         }
         if (body.on === true) {
           if (!allowed) return refuse();
@@ -932,6 +961,7 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) process.exit(0);
   shuttingDown = true;
+  stopWingman();
   if (recorder) stopRecording(null, { diarize: false }); // we won't be here to save its result
   await Promise.allSettled([...finalizing]);
   process.exit(0);
@@ -964,6 +994,7 @@ server.listen(config.port, config.host, () => {
   // we own the port, so nothing else is recording: close what a crash left open
   for (const id of store.closeInterrupted()) console.error(`[store] ${id} was cut off mid-recording — closed it`);
   resumeAfterRestart();
+  if (config.wingman.screen && config.wingman.screen.ssh) checkScreen(config.wingman.screen);
 
   // Boot self-test: the 2026-08-17 incident started with a reboot that wedged
   // the grant overnight — catch that hours before the first meeting, not

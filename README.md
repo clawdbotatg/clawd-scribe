@@ -130,6 +130,15 @@ when the call ends. While it is on you get:
 - **Questions**: when someone asks something that can be looked up, Haiku answers at
   once, then Opus checks it with a web search and corrects it if needed
 
+**On a second screen.** Wingman can also open full screen on another Mac, such as a
+touch screen under a teleprompter: big text, arrows (or a swipe) to go through the
+questions. Set `wingman.screen` in `data/config.json` to
+`{ "ssh": "user@that-mac.local", "name": "prompter" }`. That Mac needs Google Chrome,
+someone logged in, and Remote Login on with your SSH key (connect once by hand first).
+It opens and closes with Wingman. The page travels inside the SSH connection, so
+nothing new is open on your network. If that Mac can't be reached, the panel in the
+page works as usual.
+
 **What leaves your machine while it is on:** the transcript text, including what the
 others say and the call so far, plus the call's title and invitees' names, go to
 Claude; looked-up questions go to web search. **Look at the screen** also sends one

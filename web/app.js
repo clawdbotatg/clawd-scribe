@@ -858,8 +858,28 @@ function syncWingman(live) {
   if (!state.current) return;
   if (live && live.meetingId === state.current.meta.id) state.current.wingman = live.data;
   else if (state.current.wingman) state.current.wingman.on = false;
+  state.wingScreen = live ? live.screen : null;
   renderWingman();
 }
+
+// the second screen, if one is set up: where it stands, and a way to flip it
+function renderWingScreen(on) {
+  const s = on ? state.wingScreen : null;
+  $("wingScreen").classList.toggle("hidden", !s);
+  if (!s) return;
+  $("wingScreen").textContent = s.status === "on" ? `On ${s.name} · hide`
+    : s.status === "opening" ? `Opening on ${s.name}…`
+    : s.status === "failed" ? `Can't reach ${s.name}, retrying · stop` : `Show on ${s.name}`;
+  $("wingScreen").title = s.error || "";
+}
+$("wingScreen").onclick = async () => {
+  try {
+    state.wingScreen = (await api("POST", "wingman/screen", { on: state.wingScreen.status === "off" })).screen;
+    renderWingman();
+  } catch (e) {
+    toast(e.message);
+  }
+};
 
 function renderWingman() {
   if (!state.current) return;
@@ -876,6 +896,7 @@ function renderWingman() {
   $("wingLabel").classList.toggle("on", on);
   $("wingBody").classList.toggle("hidden", !on && !has);
   $("wingActs").classList.toggle("hidden", !on);
+  renderWingScreen(on);
   if (!w) return;
   $("wingError").classList.toggle("hidden", !w.error);
   $("wingError").textContent = w.error ? "Claude: " + w.error : "";
@@ -1035,6 +1056,10 @@ function handleWS(msg) {
         state.current.wingman = msg.data;
         renderWingman();
       }
+      break;
+    case "wingScreen":
+      state.wingScreen = msg.screen;
+      renderWingman();
       break;
     case "meetingImported": // a recording arrived from the iPhone app
       refreshMeetings();

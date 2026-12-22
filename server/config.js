@@ -132,6 +132,9 @@ const DEFAULTS = {
     claudeBin: null, // default: the installed `claude`
     fast: "claude-haiku-5-5", // spots questions, gives the quick answer
     smart: "claude-opus-5-6", // everything else
+    // also show it full screen on another Mac (server/glance.js):
+    // { "ssh": "user@that-mac.local", "name": "what to call it" }
+    screen: null,
   },
   // "Set up OBS teleprompter" (server/obs.js). The button shows when OBS is
   // installed. Port and password come from OBS's own settings unless set here.

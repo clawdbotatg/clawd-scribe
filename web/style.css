@@ -277,6 +277,7 @@ button.record:hover { filter: brightness(1.1); }
 .wing-note { font-size: 12px; }
 .wing-note.wrong, #wingError { color: var(--red); }
 .wing-note a { color: inherit; }
+#wingScreen { font-size: 12px; padding: 4px 12px; margin: 2px 0; }
 #wingActs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 #wingActs button { font-size: 12px; padding: 4px 12px; }
 #wingAsk { flex: 1 1 100%; font: inherit; color: var(--text); background: #fffaf0; border: 1px solid #d9b84a; border-radius: 8px; padding: 6px 10px; }

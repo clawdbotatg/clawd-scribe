@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wingman</title>
+<link rel="stylesheet" href="glance.css">
+</head>
+<body>
+<header>
+  <span id="dot"></span><span id="topic">Wingman</span>
+  <span id="error"></span>
+  <button id="hide" aria-label="Close this screen">✕</button>
+</header>
+<div id="ask" hidden><b>They want you to</b><span id="askText"></span></div>
+<main>
+  <section id="card">
+    <div id="q"></div>
+    <div id="a"></div>
+    <div id="more"></div>
+    <div id="note"></div>
+  </section>
+  <aside>
+    <h2>Now</h2><p id="now"></p>
+    <div id="tldrBox" hidden><h2>So far</h2><p id="tldr"></p></div>
+    <div id="topicsBox" hidden><h2>Topics</h2><ol id="topics"></ol></div>
+  </aside>
+</main>
+<footer>
+  <button id="prev" aria-label="Older question">‹</button>
+  <span id="count"></span>
+  <button id="next" aria-label="Newer question">›</button>
+  <button id="said">What did they just say?</button>
+  <button id="look">Look at the screen</button>
+</footer>
+<script src="glance.js"></script>
+</body>
+</html>
