@@ -13,6 +13,8 @@ const mcp = require("../mcp/server");
 const configMod = require("./config");
 const { Recorder } = require("./recorder");
 const { generateNotes } = require("./summarize");
+const { ClaudePool, readTokens } = require("./claude");
+const { Wingman } = require("./wingman");
 const { sttInstalled } = require("./transcribe");
 const { diarizeMeeting, modelsAvailable } = require("./diarize");
 const phoneImport = require("./import");
@@ -43,6 +45,7 @@ let watcher = null; // active Watcher or null
 let watcherStatus = null; // last watcher status, so reloads can re-show the badge
 let chatWatcher = null; // active ChatWatcher (the call's Meet chat) or null
 let activeMeeting = null;
+let wingman = null; // Claude Wingman while it is on for this recording, else null
 let autoStop = { farSide: false, heardThem: false, lastThemAt: 0 }; // see server/autostop.js
 let autoStopTimer = null;
 let captureDead = null; // { since, reason, kind: "permission"|"display" } while capture is known broken
@@ -84,6 +87,7 @@ function startRecording(title, resumed = null, source = "mac") {
   recorder.on("segment", (segment) => {
     if (segment.who !== "me") { autoStop.farSide = autoStop.heardThem = true; autoStop.lastThemAt = Date.now(); }
     broadcast({ type: "segment", meetingId: meeting.id, segment });
+    if (wingman) wingman.onSegment(segment);
   });
   recorder.on("level", (rms) => {
     // real Mac PCM flowing is the ground-truth heal signal (phone audio says
@@ -210,6 +214,7 @@ function stopRecording(autoStopped = null, opts = {}) {
 // diarize: false when the caller decides later (dead capture may discard it)
 async function finishRecording(autoStopped, { diarize = true } = {}) {
   if (!recorder) return null;
+  stopWingman(); // before anything slow: nothing is sent once the call is over
   const rec = recorder;
   const meeting = activeMeeting;
   recorder = null;
@@ -448,6 +453,35 @@ async function runGenerate(id) {
   }
 }
 
+// --- Claude Wingman (server/wingman.js): only ever turned on by its button ---
+function startWingman() {
+  if (!recorder || !activeMeeting) throw new Error("Wingman works during a recording");
+  if (wingman && wingman.on_) return;
+  const pool = new ClaudePool(config.wingman, store.DATA_DIR);
+  if (!pool.accounts.length) throw new Error("no Claude tokens: set wingman.tokensFile in data/config.json");
+  pool.refresh(); // so the first question doesn't wait for it
+  const id = activeMeeting.id;
+  const rec = recorder;
+  wingman = new Wingman(id, config, {
+    store,
+    pool,
+    // a transcription backlog must not hang the button
+    flush: () => Promise.race([rec.flushNow(), new Promise((r) => setTimeout(r, 8000))]),
+    watched: () => wssList.some((wss) => [...wss.clients].some((c) => c.readyState === 1 && !c.pageHidden)),
+  });
+  wingman.on("update", (data) => broadcast({ type: "wingman", meetingId: id, data }));
+  console.error("[wingman] on");
+  wingman.start();
+}
+
+function stopWingman() {
+  if (!wingman) return;
+  const w = wingman;
+  wingman = null;
+  w.stop();
+  console.error("[wingman] off");
+}
+
 // --- HTTP helpers ---
 function json(res, code, obj) {
   const body = JSON.stringify(obj);
@@ -551,6 +585,7 @@ async function handle(req, res) {
           meeting: activeMeeting,
           watcher: watcherStatus,
           captureDead,
+          wingman: readTokens(config.wingman.tokensFile).length > 0, // can it be turned on
           generating: [...generating],
           // Where OTHER machines reach this server — the connect-Claude snippet
           // uses it so a pasted MCP URL works off-box (location.origin may say
@@ -640,6 +675,18 @@ async function handle(req, res) {
       if (req.method === "POST" && parts[1] === "record" && parts[2] === "stop") {
         return json(res, 200, (await stopRecording()) || {});
       }
+      // POST /api/wingman  { on }        turn it on/off for this recording
+      // POST /api/wingman/said           "what did they just say?"
+      if (req.method === "POST" && parts[1] === "wingman") {
+        if (parts[2] === "said") {
+          if (!wingman) return json(res, 409, { error: "Wingman is off" });
+          return json(res, 200, { text: await wingman.said() });
+        }
+        const body = await readBody(req);
+        if (body.on === true) startWingman();
+        else stopWingman();
+        return json(res, 200, { on: !!wingman });
+      }
       // POST /api/phone/audio?meeting=<id> — raw 16 kHz mono s16le from the
       // phone page. 409 tells the phone its recording is over.
       if (req.method === "POST" && parts[1] === "phone" && parts[2] === "audio") {
@@ -690,7 +737,12 @@ async function handle(req, res) {
         const id = parts[2];
         // GET /api/meetings/:id
         if (req.method === "GET" && !parts[3]) {
-          return json(res, 200, store.getMeeting(id));
+          const m = store.getMeeting(id);
+          try {
+            m.wingman = JSON.parse(store.readText(id, "wingman.json") || "null");
+          } catch {}
+          if (m.wingman) m.wingman.on = !!wingman && wingman.on_ && wingman.id === id;
+          return json(res, 200, m);
         }
         // GET /api/meetings/:id/audio
         if (req.method === "GET" && parts[3] === "audio") {
@@ -804,6 +856,10 @@ if (config.https.enabled && config.host !== "127.0.0.1") {
 function attachWs(srv) {
   const wss = new WebSocketServer({ server: srv, path: "/ws", verifyClient: ({ req }) => ownOrigin(req) });
   wss.on("connection", (sock) => {
+    // a page says when it is hidden: Wingman's "now" line rests meanwhile
+    sock.on("message", (m) => {
+      if (m.length < 100) sock.pageHidden = String(m) === "hidden";
+    });
     sock.send(
       JSON.stringify({
         type: "status",

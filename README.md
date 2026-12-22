@@ -2,7 +2,7 @@
 
 <img src="web/mascot.png" width="180" align="right" alt="clawd-scribe mascot" />
 
-**Local, open-source meeting notes.** Like Granola, but nothing ever leaves your machine.
+**Local, open-source meeting notes.** Like Granola, but nothing leaves your machine unless you turn on [Claude Wingman](#claude-wingman-optional-not-local) for a call.
 
 ![status](https://img.shields.io/badge/status-early%20alpha-orange) ![platform](https://img.shields.io/badge/platform-macOS%2015%2B-lightgrey) ![license](https://img.shields.io/badge/license-MIT-green)
 
@@ -13,7 +13,7 @@
 clawd-scribe records your Google Meet / Zoom / whatever calls **without a bot joining the meeting** — it captures your Mac's system audio (everyone else) plus your microphone (you), transcribes locally with [whisper.cpp](https://github.com/ggml-org/whisper.cpp), and turns the transcript + your rough notes into clean meeting notes with a local LLM via [Ollama](https://ollama.com).
 
 - 🎙 **No meeting bot** — records system audio via ScreenCaptureKit, invisible to other participants*
-- 🔒 **100% local** — audio, transcripts, and summaries never touch a cloud
+- 🔒 **Local by default** — audio never leaves your machine; transcripts and notes don't either, unless you press the Claude Wingman button on a call
 - 👥 **Speaker identification** — your mic and the meeting audio are captured as separate channels, so *you* are always attributed correctly; remote voices are clustered into Speaker 1/2/3 with local diarization ([sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) + pyannote segmentation + NeMo TitaNet embeddings) and you name them with one click
 - 👁 **Meeting-window vision** — while recording, clawd-scribe watches your Meet/Zoom window (ScreenCaptureKit + Apple's local Vision OCR, ~1fps): it reads participant names off the tiles and tracks the active-speaker highlight border, then fuses that timeline with the voice clusters to **auto-name speakers** — no clicking required when it's confident
 - 🖼 **Meeting snapshots** — a handful of evenly-spaced frames of the meeting window are saved with each recording and shown under the generated notes; a 📸 button (bottom right while recording) snapshots the current moment on demand, and those are always kept
@@ -110,6 +110,26 @@ and they stick across restarts. (Restarting after a code update = quit the
 5. Hit **✨ Generate**. The LLM merges your notes with the speaker-labeled transcript into structured notes (summary, key points, decisions, action items with owners).
 
 **Who is who?** Your voice never needs diarizing — it arrives on its own channel (your mic), so "Me" is ground truth. Only the remote side is clustered by voice. Names come from two places: the **vision watcher** (below) auto-fills them when it can, and the rename chips are the manual override. Names persist per meeting and flow into the generated notes.
+
+### Claude Wingman (optional, not local)
+
+A mustard button above **My notes** while recording. Off by default, and off again
+when the call ends. While it is on you get:
+
+- **Now**: what is being discussed, and what is being asked of you (about every 30 s)
+- **TLDR and topics** for the whole call (about every 3 min); click one to jump there
+- **What did they just say?** on demand
+- **Questions**: when someone asks something that can be looked up, Haiku answers at
+  once, then Opus checks it with a web search and corrects it if needed
+
+**What leaves your machine while it is on:** the transcript text, including what the
+others say and the call so far, plus the call's title and invitees' names, go to
+Claude; looked-up questions go to web search. Audio is never sent.
+
+It runs the `claude` CLI on your own subscription. Put one `claude setup-token` per
+plan in a private file as `CLAUDE_TOKEN_<NAME>=…` lines and set its path as
+`wingman.tokensFile` in `data/config.json`. With several plans it uses the one with
+room left whose week resets soonest, and moves to the next when one runs out.
 
 **Calendar.** When you hit Record on an untitled meeting, the daemon reads your
 Google Calendar out of your **real, logged-in Chrome**, through the
@@ -291,7 +311,7 @@ different data folder with `SCRIBE_DATA=/path/to/data`.
 
 The design goal is **CROPS** — censorship-resistant, open source, private, secure:
 
-- **No cloud, no accounts, no telemetry.** At runtime it talks to your own Ollama at `localhost:11434` and, for the calendar and meeting chat, to the clawd-browser bridge on this Mac, which reads pages your Chrome already has open or opens your own Google Calendar. The daemon serves your local network by default (`"host": "0.0.0.0"`) so other machines can read meetings — set `"host": "127.0.0.1"` to bind loopback only. It is never reachable from the internet unless you port-forward it yourself.
+- **No cloud, no accounts, no telemetry** (Claude Wingman, off by default, is the one exception). At runtime it talks to your own Ollama at `localhost:11434` and, for the calendar and meeting chat, to the clawd-browser bridge on this Mac, which reads pages your Chrome already has open or opens your own Google Calendar. The daemon serves your local network by default (`"host": "0.0.0.0"`) so other machines can read meetings — set `"host": "127.0.0.1"` to bind loopback only. It is never reachable from the internet unless you port-forward it yourself.
 - **Open source stack.** whisper.cpp (MIT), sherpa-onnx (Apache-2.0), Ollama (MIT), open-weight models (Whisper, pyannote, TitaNet, Qwen). The two closed-source pieces are Apple frameworks that run entirely on-device: ScreenCaptureKit (audio capture) and Vision (OCR).
 - **Your data is plain files.** Everything lives in `data/` — grep it, back it up, encrypt it, delete it. Nothing is hidden in a database or synced anywhere.
 - **Easy to audit.** ~8,000 lines plus the iPhone app, three npm dependencies (`ws`, `sherpa-onnx-node`, and `playwright-core` for the legacy calendar source only), no framework, no build step for the UI.

@@ -50,7 +50,7 @@
       <p>Hit <b>Record</b> when your meeting starts.<br/>
       clawd-scribe captures system audio + your mic locally,<br/>
       transcribes with whisper.cpp, and writes notes with a local LLM.<br/>
-      Nothing ever leaves this machine.</p>
+      Nothing leaves this machine unless you turn on Claude Wingman for a call.</p>
     </div>
 
     <div id="meeting" class="hidden">
@@ -79,6 +79,22 @@
         </section>
 
         <section class="col">
+          <div id="wing" class="hidden">
+            <div class="col-head">
+              <span id="wingLabel"></span>
+              <button id="wingBtn">Claude Wingman</button>
+            </div>
+            <div id="wingBody" class="hidden">
+              <div id="wingError" class="hidden"></div>
+              <div id="wingNow"></div>
+              <button id="wingSaid">What did they just say?</button>
+              <div id="wingSaidOut" class="hidden"></div>
+              <div id="wingTldr"></div>
+              <div id="wingTopics"></div>
+              <div id="wingQa"></div>
+            </div>
+          </div>
+
           <div class="col-head">
             <h2>My notes</h2>
             <span id="saveState" class="badge"></span>

@@ -173,6 +173,7 @@ function renderTranscript({ keepScroll = false } = {}) {
   for (const s of state.current.transcript) {
     const div = document.createElement("div");
     div.className = "seg";
+    div.dataset.t = s.t;
     const key = speakerKey(s);
     const spk = key
       ? `<span class="spk" style="color:${speakerColor(key)}">${esc(speakerName(key))}</span>`
@@ -546,6 +547,8 @@ async function openMeeting(id) {
   renderCalAlso();
   renderSummary();
   renderChat();
+  if (!refresh) wingSaid(null);
+  renderWingman();
   renderShots();
   renderMeetingList();
 }
@@ -683,6 +686,7 @@ $("stopBtn").onclick = async () => {
 };
 
 function updateRecUI() {
+  renderWingman();
   $("recordBtn").classList.toggle("hidden", state.recording);
   $("recState").classList.toggle("hidden", !state.recording);
   $("shotBtn").classList.toggle("hidden", !state.recording);
@@ -819,14 +823,119 @@ $("connectModal").onclick = (e) => {
   if (e.target === $("connectModal")) $("connectModal").classList.add("hidden");
 };
 
+// --- Claude Wingman: live help above the notes (server/wingman.js) ---
+// Each part is replaced only when it changed, so a selection or a click in one
+// survives updates to the others.
+function setHtml(id, html) {
+  const el = $(id);
+  if (el._html === html) return;
+  el._html = html;
+  el.innerHTML = html;
+}
+
+function renderWingman() {
+  if (!state.current) return;
+  const live = state.recording && state.current.meta.id === state.recordingMeetingId;
+  const w = state.current.wingman;
+  const on = live && !!w && w.on;
+  const has = !!w && (w.tldr || w.topics.length || w.qa.length || w.now);
+  $("wing").classList.toggle("hidden", !(live && state.wingmanReady) && !has);
+  $("wingBtn").classList.toggle("hidden", !(live && state.wingmanReady));
+  $("wingBtn").classList.toggle("on", on);
+  $("wingBtn").textContent = on ? "Turn Wingman off" : "Claude Wingman";
+  $("wingBtn").title = on ? "" : "Live summary and answers for this call. Sends the transcript text, including the call so far, to Claude.";
+  $("wingLabel").textContent = on ? "● Sending transcript to Claude" : live ? "" : "Claude Wingman";
+  $("wingLabel").classList.toggle("on", on);
+  $("wingBody").classList.toggle("hidden", !on && !has);
+  $("wingSaid").classList.toggle("hidden", !on);
+  if (!w) return;
+  $("wingError").classList.toggle("hidden", !w.error);
+  $("wingError").textContent = w.error ? "Claude: " + w.error : "";
+  const n = w.now;
+  setHtml("wingNow", !on ? "" : !n ? '<p class="wing-dim">Listening…</p>'
+    : `<div class="wing-h">Now${n.topic ? " · " + esc(n.topic) : ""}<span id="wingAge"></span></div>` +
+      `<p>${esc(n.text || "")}</p>` +
+      (n.ask ? `<p class="wing-ask"><b>Ask:</b> ${esc(n.ask)}</p>` : '<p class="wing-dim">Nobody is asking you for anything.</p>'));
+  wingAge();
+  setHtml("wingTldr", w.tldr ? `<div class="wing-h">TLDR</div><p>${esc(w.tldr)}</p>` : "");
+  setHtml("wingTopics", w.topics.map((t, i) => {
+    const cur = on && i === w.topics.length - 1;
+    return `<button class="wing-topic${cur ? " cur" : ""}" data-t="${Number(t.t) || 0}"><span class="ts">${fmtTime(Number(t.t) || 0)}</span>` +
+      `<b>${esc(t.title)}</b> ${esc(t.gist || "")}${t.outcome ? ` <i>→ ${esc(t.outcome)}</i>` : ""}</button>`;
+  }).join(""));
+  setHtml("wingQa", w.qa.length ? '<div class="wing-h">Questions</div>' + w.qa.slice().reverse().map((x) => {
+    const note = x.state === "checking" ? "quick answer, checking…"
+      : x.state === "checked" ? (x.wrong ? "corrected: the quick answer was wrong" : "✓ checked") : "quick answer, not checked";
+    const link = /^https?:\/\//i.test(x.url || "") ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">source</a>` : "";
+    return `<div class="wing-qa"><span class="ts">${fmtTime(x.t)}</span><b>${esc(x.q)}</b><p>${esc(x.a || "…")}</p>` +
+      `<span class="wing-note${x.wrong ? " wrong" : ""}">${note}${link}</span></div>`;
+  }).join("") : "");
+}
+
+function wingAge() {
+  const w = state.current && state.current.wingman;
+  if (!$("wingAge") || !w || !w.now) return;
+  const s = Math.max(0, Math.round((Date.now() - w.now.at) / 1000));
+  $("wingAge").textContent = s < 60 ? `${s}s ago` : `${Math.floor(s / 60)} min ago`;
+}
+setInterval(wingAge, 1000);
+
+function wingSaid(html) {
+  $("wingSaidOut").classList.toggle("hidden", !html);
+  $("wingSaidOut").innerHTML = html || "";
+}
+
+$("wingBtn").onclick = async () => {
+  const on = !$("wingBtn").classList.contains("on");
+  $("wingBtn").disabled = true;
+  try {
+    await api("POST", "wingman", { on });
+    if (!on) wingSaid(null);
+  } catch (e) {
+    toast(e.message);
+  }
+  $("wingBtn").disabled = false;
+};
+
+// Their last lines show at once; Claude's version replaces the wait below them.
+$("wingSaid").onclick = async () => {
+  const id = state.current.meta.id;
+  const raw = state.current.transcript.slice(-3)
+    .map((s) => `<p class="wing-dim">${esc(speakerName(speakerKey(s) || "them"))}: ${esc(s.text)}</p>`).join("");
+  wingSaid(raw + "<p>…</p>");
+  $("wingSaid").disabled = true;
+  let text;
+  try {
+    text = (await api("POST", "wingman/said")).text;
+  } catch (e) {
+    text = "Couldn't tell: " + e.message;
+  }
+  $("wingSaid").disabled = false;
+  if (state.current && state.current.meta.id === id) wingSaid(`<p>${esc(text)}</p>`);
+};
+
+$("wingTopics").onclick = (ev) => {
+  const b = ev.target.closest(".wing-topic");
+  if (!b) return;
+  const segs = [...$("transcript").children];
+  const seg = segs.find((d) => Number(d.dataset.t) >= Number(b.dataset.t)) || segs[segs.length - 1];
+  if (seg) $("transcript").scrollTop += seg.getBoundingClientRect().top - $("transcript").getBoundingClientRect().top;
+};
+
 // --- websocket ---
 function connectWS() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  const tellVisible = () => ws.readyState === 1 && ws.send(document.hidden ? "hidden" : "visible");
+  ws.onopen = tellVisible;
+  document.addEventListener("visibilitychange", tellVisible);
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     handleWS(msg);
   };
-  ws.onclose = () => setTimeout(connectWS, 1500);
+  ws.onclose = () => {
+    document.removeEventListener("visibilitychange", tellVisible);
+    setTimeout(connectWS, 1500);
+  };
 }
 
 function handleWS(msg) {
@@ -860,9 +969,17 @@ function handleWS(msg) {
     case "segment":
       if (state.current && state.current.meta.id === msg.meetingId) {
         state.current.transcript.push(msg.segment);
-        renderTranscript();
+        // follow the call, unless the reader has scrolled back
+        const tr = $("transcript");
+        renderTranscript({ keepScroll: tr.scrollHeight - tr.scrollTop - tr.clientHeight > 120 });
         // a rebuild would eat a name being typed into a chip
         if (!$("speakers").contains(document.activeElement)) renderSpeakers();
+      }
+      break;
+    case "wingman":
+      if (state.current && state.current.meta.id === msg.meetingId) {
+        state.current.wingman = msg.data;
+        renderWingman();
       }
       break;
     case "meetingImported": // a recording arrived from the iPhone app
@@ -1002,6 +1119,7 @@ function handleWS(msg) {
   await refreshMeetings();
   const status = await api("GET", "status");
   state.lanUrl = status.lanUrl || null;
+  state.wingmanReady = !!status.wingman;
   if (status.phoneUrl) {
     $("phoneLink").href = status.phoneUrl;
     $("phoneLink").textContent = "📱 Record from phone: " + status.phoneUrl.replace(/^https:\/\//, "");

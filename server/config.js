@@ -122,6 +122,16 @@ const DEFAULTS = {
     jitsiHosts: [], // self-hosted Jitsi hostnames whose tab title doesn't say "Jitsi Meet"
     pollSec: 5, // how often the call tab is read while recording
   },
+  // Claude Wingman (server/wingman.js): live help from Claude during a call.
+  // Off until its button is pressed, for that call only; while on, transcript
+  // text leaves this machine. The button shows only when tokensFile (absolute
+  // path) has CLAUDE_TOKEN_<NAME>=<`claude setup-token`> lines, one per plan.
+  wingman: {
+    tokensFile: null,
+    claudeBin: null, // default: the installed `claude`
+    fast: "claude-haiku-5-5", // spots questions, gives the quick answer
+    smart: "claude-opus-5-6", // everything else
+  },
   // Stop a recording nobody stopped (server/autostop.js). Minutes; 0 = rule off.
   autoStop: {
     quietMin: 10, // far side quiet this long, at any point
@@ -195,6 +205,7 @@ function load() {
     watcher: { ...DEFAULTS.watcher, ...(cfg.watcher || {}) },
     autoStop: { ...DEFAULTS.autoStop, ...(cfg.autoStop || {}) },
     chat: { ...DEFAULTS.chat, ...(cfg.chat || {}) },
+    wingman: { ...DEFAULTS.wingman, ...(cfg.wingman || {}) },
     https: { ...DEFAULTS.https, ...(cfg.https || {}) },
   };
   merged.stt = { ...DEFAULTS.stt, ...(cfg.stt || {}) };

@@ -395,6 +395,17 @@ class Recorder extends EventEmitter {
       .catch((e) => this.emit("error", e));
   }
 
+  // Transcribe what is still buffered instead of waiting for a full chunk.
+  async flushNow() {
+    for (const c of [this.mic, this.sys]) {
+      if (c.buf.length < 2 * BYTES_PER_SEC) continue;
+      // cut in a pause in the last 1.5 s, not through a word
+      const at = c.findQuietCut(c.buf.length - 1.5 * BYTES_PER_SEC, c.buf.length);
+      c.cut(at - (at % 2));
+    }
+    await this.queue;
+  }
+
   async stop() {
     this.stopped = true;
     // now, not when the transcription queue drains — that can take minutes

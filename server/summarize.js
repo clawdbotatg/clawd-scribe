@@ -198,4 +198,4 @@ async function generateNotes({ transcript, userNotes, title, speakers = {}, cale
   return notes;
 }
 
-module.exports = { generateNotes, tokenFromLine, contextFor };
+module.exports = { speakerLabel, generateNotes, tokenFromLine, contextFor };

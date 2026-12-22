@@ -1,0 +1,181 @@
+// Claude Wingman: which plan pays, moving to the next when one runs out, and
+// what is sent, shown and stopped. No network: a fake `claude` and fake usage.
+// Run: node test/test_wingman.js
+const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wingman-"));
+process.env.SCRIBE_DATA = dir;
+const { ClaudePool, pickAccount, readTokens } = require("../server/claude");
+const { Wingman, parseClock, parseJson } = require("../server/wingman");
+const store = require("../server/store");
+
+const now = Date.now();
+const H = 3600;
+const at = (h) => Math.round(now / 1000) + h * H;
+const acct = (name, used5, used7, resetH, extra = {}) => ({
+  name, windows: { "5h": { used: used5, reset: at(2) }, "7d": { used: used7, reset: at(resetH) } }, ...extra,
+});
+const pick = (list, cur) => (pickAccount(list, cur, now) || {}).name;
+const until = async (fn, what) => {
+  for (let i = 0; i < 200; i++) {
+    if (fn()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail("never happened: " + what);
+};
+
+(async () => {
+  // soonest weekly reset wins, not the emptiest plan
+  assert.strictEqual(pick([acct("a", 0, 0.1, 100), acct("b", 0, 0.8, 10)]), "b");
+  // under 3% left on either window: not picked fresh…
+  assert.strictEqual(pick([acct("a", 0, 0.1, 100), acct("b", 0, 0.98, 10)]), "a");
+  assert.strictEqual(pick([acct("a", 0, 0.1, 100), acct("b", 0.98, 0.1, 10)]), "a");
+  // …but the one in use is kept down to its last 1%, then left
+  assert.strictEqual(pick([acct("a", 0, 0.1, 100), acct("b", 0, 0.98, 10)], "b"), "b");
+  assert.strictEqual(pick([acct("a", 0, 0.1, 100), acct("b", 0, 0.99, 10)], "b"), "a");
+  // signed out or refused plans are skipped; a window past its reset is empty
+  assert.strictEqual(pick([acct("a", 0, 0.1, 100), acct("b", 0, 0, 10, { dead: true })]), "a");
+  assert.strictEqual(pick([acct("a", 0, 0.1, 100), acct("b", 0, 0, 10, { walledUntil: now + 1e6 })]), "a");
+  assert.strictEqual(pick([acct("a", 0, 1, -1), acct("b", 0, 1, 5)]), "a");
+  // all nearly full: the least full. All full: none.
+  assert.strictEqual(pick([acct("a", 0, 0.985, 5), acct("b", 0, 0.975, 50)]), "b");
+  assert.strictEqual(pick([acct("a", 0, 1, 5), acct("b", 1, 0.5, 5)]), undefined);
+
+  // a fake `claude`: plan "one" is used up, "two" is signed out, "three" works
+  const tokens = path.join(dir, "tokens.env");
+  fs.writeFileSync(tokens, "OTHER=x\nCLAUDE_TOKEN_ONE=t1\nCLAUDE_TOKEN_TWO='t2'\nCLAUDE_WATCH_NO=t9\nCLAUDE_TOKEN_THREE_B=t3\n");
+  assert.deepStrictEqual(readTokens(tokens).map((t) => t.name), ["one", "two", "three-b"]);
+  assert.deepStrictEqual(readTokens(null), []);
+  const bin = path.join(dir, "claude");
+  const log = path.join(dir, "log");
+  fs.writeFileSync(bin, `#!${process.execPath}
+const fs = require("fs");
+const t = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+const input = fs.readFileSync(0, "utf8");
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ t, argv: process.argv.slice(2), input, key: process.env.ANTHROPIC_API_KEY || null }) + "\\n");
+const out = (o) => console.log(JSON.stringify(o));
+if (t === "t1") { out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: ${at(3)} } }); out({ type: "result", is_error: true, result: "You've hit your weekly limit" }); process.exit(1); }
+if (t === "t2") { out({ type: "result", is_error: true, result: "Not logged in · Please run /login" }); process.exit(1); }
+out({ type: "rate_limit_event", rate_limit_info: { status: "allowed", unifiedWindows: { seven_day: { utilization: 0.4, resetsAt: ${at(9)} } } } });
+out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5, output_tokens: 7 } });
+`, { mode: 0o755 });
+  process.env.ANTHROPIC_API_KEY = "would-bill-the-api";
+  const quota = { t1: 1, t2: 2, t3: 3 };
+  const pool = new ClaudePool({ tokensFile: tokens, claudeBin: bin }, dir, {
+    usage: async (t) => ({ dead: false, windows: { "7d": { used: 0.1, reset: at(quota[t]) } } }),
+  });
+  const r = await pool.ask({ model: "m", system: "s", prompt: "secret words" });
+  assert.strictEqual(r.text, "hello");
+  assert.strictEqual(r.tokens, 12);
+  const calls = fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepStrictEqual(calls.map((c) => c.t), ["t1", "t2", "t3"], "each full/signed-out plan is tried once, then the next");
+  for (const c of calls) {
+    assert.ok(!c.argv.join(" ").includes("secret words") && !c.argv.join(" ").includes(c.t), "no transcript or token on the command line");
+    assert.strictEqual(c.key, null);
+  }
+  assert.strictEqual(pool.accounts[2].windows["7d"].used, 0.4, "each reply updates how full the plan is");
+  await pool.ask({ model: "m", system: "s", prompt: "x" });
+  assert.strictEqual(fs.readFileSync(log, "utf8").trim().split("\n").length, 4, "later questions go straight to the working plan");
+
+  // questions asked together at the start all wait for the usage check
+  const early = new ClaudePool({ tokensFile: tokens, claudeBin: bin }, dir, {
+    usage: async (t) => {
+      await new Promise((r) => setTimeout(r, 30));
+      return { dead: false, windows: { "7d": { used: 0.1, reset: at(t === "t3" ? 1 : 50) } } };
+    },
+  });
+  await Promise.all([early.ask({ model: "m", system: "s", prompt: "x" }), early.ask({ model: "m", system: "s", prompt: "y" })]);
+  assert.deepStrictEqual(fs.readFileSync(log, "utf8").trim().split("\n").slice(4).map((l) => JSON.parse(l).t), ["t3", "t3"]);
+
+  assert.strictEqual(parseClock("1:02:03", 0), 3723);
+  assert.strictEqual(parseClock("soon", 7), 7);
+  assert.deepStrictEqual(parseJson('```json\n{"a":1}\n```'), { a: 1 });
+
+  // the wingman itself, on scripted replies
+  const m = store.createMeeting("Test call");
+  const seg = (t, text, who = "them") => {
+    const s = { t, end: t + 10, who, text };
+    store.appendTranscript(m.id, s);
+    return s;
+  };
+  seg(0, "We start with the budget.");
+  const gone = seg(10, "A line the user deletes.");
+  store.deleteSegment(m.id, gone);
+  const sent = [];
+  let topics = [{ title: "Budget", t: "0:00", gist: "g1", outcome: null }];
+  let hold = null;
+  const fake = {
+    stopped: 0,
+    stop() { this.stopped++; },
+    async ask(o) {
+      sent.push(o);
+      let j;
+      if (/running outline/.test(o.system)) j = { tldr: "tl", topics };
+      else if (/glance at a panel/.test(o.system)) j = { topic: "Budget", now: "n", ask: "null", changed: false };
+      else if (/listen to a live call/.test(o.system)) j = { questions: /1271/.test(o.prompt.split("NEW lines:")[1]) ? [{ q: "What is EIP-1271?", a: "quick" }] : [] };
+      else if (/^Answer a factual/.test(o.system)) { if (hold) await hold; return { text: "careful https://example.org/x", tokens: 1 }; }
+      else if (/^Settle/.test(o.system)) j = { wrong: true, a: "final", url: "javascript:alert(1)" };
+      else return { text: "they said hi", tokens: 1 };
+      return { text: JSON.stringify(j), tokens: 1 };
+    },
+  };
+  const w = new Wingman(m.id, { wingman: { fast: "F", smart: "S" } }, { store, pool: fake, flush: async () => {}, watched: () => true });
+  w.start();
+  await until(() => w.data.topics.length && w.data.now, "first passes");
+  assert.ok(sent.some((o) => o.prompt.includes("We start with the budget")), "turned on mid-call: the earlier part is covered");
+  assert.ok(!sent.some((o) => o.prompt.includes("user deletes")), "deleted lines are never sent");
+  assert.strictEqual(w.data.now.ask, null);
+
+  // finished topics are frozen; the open one can change
+  topics = [{ title: "Budget cuts", t: "9:99", gist: "g2", outcome: "cut it" }, { title: "Hiring", t: "0:30", gist: "h" }];
+  w.toMap.push(seg(30, "Now hiring."));
+  await w.passTopics();
+  topics = [{ title: "Hiring", t: "0:30", gist: "h2" }];
+  w.toMap.push(seg(50, "Two roles."));
+  await w.passTopics();
+  assert.deepStrictEqual(w.data.topics.map((t) => [t.title, t.t, t.gist]), [["Budget cuts", 0, "g2"], ["Hiring", 30, "h2"]]);
+  // a failed pass keeps its lines for the next one
+  const ask = fake.ask;
+  fake.ask = async () => ({ text: "not json" });
+  w.toMap.push(seg(60, "Kept."));
+  await assert.rejects(w.passTopics());
+  assert.strictEqual(w.toMap.length, 1);
+  fake.ask = ask;
+
+  // a question: quick answer at once, the checked one replaces it
+  let release;
+  hold = new Promise((r) => (release = r));
+  w.onSegment(seg(70, "What is EIP 1271 again?"));
+  await until(() => w.data.qa.length, "question spotted");
+  assert.deepStrictEqual([w.data.qa[0].a, w.data.qa[0].state], ["quick", "checking"]);
+  release();
+  await until(() => w.data.qa[0].state === "checked", "answer checked");
+  assert.deepStrictEqual([w.data.qa[0].a, w.data.qa[0].wrong, w.data.qa[0].url], ["final", true, null], "only a real web link is kept");
+  const settle = sent.find((o) => /^Settle/.test(o.system));
+  assert.ok(settle.prompt.includes("quick") && settle.prompt.includes("careful"));
+  const search = sent.find((o) => o.web);
+  assert.ok(!search.prompt.includes("budget"), "the web agent sees the question, not the call");
+  assert.strictEqual(sent.filter((o) => o.web).length, 1);
+  w.onSegment(seg(80, "Yes, 1271."));
+  await until(() => !w.busy.spot && !w.toSpot.length, "second look");
+  assert.strictEqual(w.data.qa.length, 1, "the same question is listed once");
+  assert.strictEqual(await w.said(), "they said hi");
+
+  // off means off
+  w.stop();
+  assert.strictEqual(fake.stopped, 1);
+  const n = sent.length;
+  w.onSegment(seg(90, "Private."));
+  await assert.rejects(w.said());
+  await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual(sent.length, n, "nothing is sent after it is turned off");
+  assert.strictEqual(JSON.parse(store.readText(m.id, "wingman.json")).on, false);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log("test_wingman: ok");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
