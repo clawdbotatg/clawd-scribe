@@ -56,6 +56,8 @@ function draw() {
   $("ask").hidden = !(now && now.ask);
   set("askText", (now && now.ask) || "");
   set("now", (now && now.text) || "Listening…");
+  $("recentBox").hidden = !(now && now.recent);
+  set("recent", (now && now.recent) || "");
   $("tldrBox").hidden = !data.tldr;
   set("tldr", data.tldr || "");
   const key = JSON.stringify(topics);

@@ -25,7 +25,7 @@ const DATA_RULE =
 
 const NOW_SYS =
   "You follow a live call so the user can glance at a panel and know where things stand. " + DATA_RULE +
-  'Reply with only JSON: {"topic":"2-5 words","now":"what is being discussed right now, one short sentence","ask":"the LATEST thing someone asked the user to do, decide or answer that is still open, one short sentence starting with a verb, or null","changed":true if the call has moved to a subject that is not the current topic given, else false}. A question anyone could look up is not an ask, and an ask the user has answered is closed. The newest line can stop mid-sentence.';
+  'Reply with only JSON: {"topic":"2-5 words","now":"what is being discussed right now, one short sentence","recent":"what was said in these last 3 minutes leading up to now, 1-2 short sentences, without repeating now; null if there is nothing more to say","ask":"the LATEST thing someone asked the user to do, decide or answer that is still open, one short sentence starting with a verb, or null","changed":true if the call has moved to a subject that is not the current topic given, else false}. A question anyone could look up is not an ask, and an ask the user has answered is closed. The newest line can stop mid-sentence.';
 
 const TOPICS_SYS =
   "You keep a running outline of a live call. " + DATA_RULE +
@@ -276,7 +276,7 @@ class Wingman extends EventEmitter {
     try {
       const r = parseJson(await this.ask(this.models.smart, NOW_SYS,
         `${this.about()}Current topic: ${cur ? cur.title : "(none yet)"}\n\nLast 3 minutes, newest last:\n${this.lines(segs)}`));
-      this.data.now = { topic: str(r.topic, 80), text: str(r.now), ask: str(r.ask), at: Date.now() };
+      this.data.now = { topic: str(r.topic, 80), text: str(r.now), recent: str(r.recent), ask: str(r.ask), at: Date.now() };
       if (r.changed === true) this.changed = true;
       this.push();
     } catch (e) {
