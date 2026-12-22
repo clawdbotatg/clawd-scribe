@@ -26,7 +26,15 @@ function fakeObs(over = {}) {
     GetVideoSettings: () => ({ baseWidth: 1920, baseHeight: 1080 }),
     GetStudioModeEnabled: () => ({ studioModeEnabled: s.studio }),
     GetSceneItemTransform: () => ({ sceneItemTransform: { ...s.transform, sourceWidth: s.picture ? 1500 : 0, sourceHeight: 1000 } }),
-    SetInputSettings: (d) => { Object.assign(s.settings, d.inputSettings); },
+    // like the real one: a window opened since the last listing is refused, and
+    // the capture only starts over when the window or "show cursor" changes
+    GetInputPropertiesListPropertyItems: () => { s.listed = true; return { propertyItems: [] }; },
+    SetInputSettings: (d) => {
+      const old = { show_cursor: true, ...s.settings };
+      Object.assign(s.settings, d.inputSettings);
+      const now = { show_cursor: true, ...s.settings };
+      if (now.window !== old.window || now.show_cursor !== old.show_cursor) s.picture = !!s.listed && now.window === 7;
+    },
     SetSceneItemTransform: (d) => { Object.assign(s.transform, d.sceneItemTransform); },
     SetStudioModeEnabled: () => { s.studio = true; s.preview = s.program; },
     SetCurrentPreviewScene: (d) => { s.preview = d.sceneName; },
@@ -34,7 +42,6 @@ function fakeObs(over = {}) {
       const m = MONITORS[d.monitorIndex];
       s.windows = [{ ...PROJ, x: m.monitorPositionX, y: m.monitorPositionY }, ...s.windows];
     },
-    PressInputPropertiesButton: () => { s.picture = true; },
   };
   const wss = new WebSocketServer({ port: 0 });
   wss.on("connection", (ws) => {
@@ -83,8 +90,17 @@ async function run(over, meeting = { id: 7, title: "Meet - demo" }) {
   assert.strictEqual(r.s.preview, "teleprompter");
   assert.strictEqual(r.s.program, "camera");
   assert.ok(projectorUp(r.s.windows, MONITORS[1]));
-  assert.ok(r.s.changes.includes("PressInputPropertiesButton"));
   assert.ok(!r.s.changes.includes("SetCurrentProgramScene"));
+
+  // the call's tab was dragged out to a new window; and the same window, but
+  // OBS had refused it earlier so there is no picture
+  for (const over of [{ settings: { type: 1, window: 3 } }, { picture: false }]) {
+    r = await run(over);
+    assert.ifError(r.error);
+    assert.ok(r.s.picture);
+    assert.strictEqual(r.s.settings.window, 7);
+    assert.notStrictEqual(r.s.settings.show_cursor, false); // put back
+  }
 
   // the teleprompter scene is the live one: say so
   assert.match((await run({ program: "teleprompter" })).out.warning, /live scene/);

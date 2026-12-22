@@ -139,13 +139,17 @@ async function setup(config, { look = lookAtWindows, wait = sleep } = {}) {
 
     // 1. the capture shows the meeting window
     const { inputSettings } = await obs.call("GetInputSettings", { inputName: item.sourceName });
-    if (inputSettings.type !== WINDOW_CAPTURE || inputSettings.window !== seen.meeting.id) {
+    const point = async (extra) => {
+      const inputName = item.sourceName;
+      // OBS refuses a window that opened after it last listed them (a new call,
+      // or the call's tab dragged out). Asking for the list refreshes it.
+      await obs.call("GetInputPropertiesListPropertyItems", { inputName, propertyName: "window" });
       await obs.call("SetInputSettings", {
-        inputName: item.sourceName, overlay: true,
-        inputSettings: { type: WINDOW_CAPTURE, window: seen.meeting.id },
+        inputName, overlay: true, inputSettings: { type: WINDOW_CAPTURE, window: seen.meeting.id, ...extra },
       });
       await wait(700); // until then it still reports the old window's size (step 5)
-    }
+    };
+    if (inputSettings.type !== WINDOW_CAPTURE || inputSettings.window !== seen.meeting.id) await point();
     const where = { sceneName: scene, sceneItemId: item.sceneItemId };
     if (!item.sceneItemEnabled) await obs.call("SetSceneItemEnabled", { ...where, sceneItemEnabled: true });
 
@@ -189,8 +193,13 @@ async function setup(config, { look = lookAtWindows, wait = sleep } = {}) {
       return false;
     };
     if (!(await picture())) {
-      await obs.call("PressInputPropertiesButton", { inputName: item.sourceName, propertyName: "reactivate_capture" });
-      if (!(await picture())) throw new Error("OBS is pointed at the meeting but gets no picture from it");
+      // Right window on paper, but OBS had refused or lost it. Setting the same
+      // window again does nothing; a change to "show cursor" makes OBS start the
+      // capture over, so flick it and put it back.
+      const cursor = inputSettings.show_cursor !== false;
+      await point({ show_cursor: !cursor });
+      await point({ show_cursor: cursor });
+      if (!(await picture())) throw new Error("OBS can't get a picture of the meeting window. Press again; if it keeps failing, restart OBS.");
     }
 
     return {

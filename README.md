@@ -115,6 +115,8 @@ and they stick across restarts. (Restarting after a code update = quit the
 
 With OBS installed, **Set up OBS teleprompter** sits above the Record button. One press finds the meeting window, points the macOS Screen Capture in OBS's `teleprompter` scene at it, mirrors it for the glass, puts that scene in studio mode's preview, and opens the full-screen Preview projector on the teleprompter display if it isn't already there. Your live scene (the camera) is never changed. Turn on OBS's WebSocket server first (Tools → WebSocket Server Settings); the password is read from OBS. Set your own scene and display names under `obs` in `data/config.json`.
 
+Press it again whenever the meeting moves to another window (a new call, or its tab dragged out): OBS doesn't follow it by itself, and refuses windows newer than its last look at the list, so the button refreshes that list first (`server/obs.js`).
+
 ### Claude Wingman (optional, not local)
 
 A mustard button above **My notes** while recording. Off by default, and off again
