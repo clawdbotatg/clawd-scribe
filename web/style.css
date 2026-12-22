@@ -56,6 +56,10 @@ button:hover { border-color: var(--dim); }
 button.record { background: var(--red); border-color: var(--red); color: #fff; font-weight: 600; }
 button.record:hover { filter: brightness(1.1); }
 
+#obsBtn { background: #3a3a3a; border-color: #3a3a3a; color: #fff; font-weight: 600; }
+#obsBtn:hover { filter: brightness(1.15); }
+#obsBtn:disabled { opacity: 0.7; cursor: default; }
+
 /* the big orange no-permission button: unmissable while capture is dead */
 #permBtn {
   background: #e8710a; border-color: #e8710a; color: #fff;

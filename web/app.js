@@ -622,6 +622,23 @@ $("permBtn").onclick = async () => {
   renderPermBtn();
 };
 
+// --- OBS teleprompter (server/obs.js) ---
+$("obsBtn").onclick = async () => {
+  const btn = $("obsBtn");
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Setting up…";
+  try {
+    const r = await api("POST", "teleprompter");
+    if (r.warning) toast("On the teleprompter, but careful: " + r.warning);
+    else toast(`On the teleprompter: ${r.title}`, true);
+  } catch (e) {
+    toast(e.message);
+  }
+  btn.disabled = false;
+  btn.textContent = label;
+};
+
 // --- recording controls ---
 $("recordBtn").onclick = async () => {
   try {
@@ -1158,6 +1175,7 @@ function handleWS(msg) {
   const status = await api("GET", "status");
   state.lanUrl = status.lanUrl || null;
   state.wingmanReady = !!status.wingman;
+  $("obsBtn").classList.toggle("hidden", !status.obs);
   if (status.phoneUrl) {
     $("phoneLink").href = status.phoneUrl;
     $("phoneLink").textContent = "📱 Record from phone: " + status.phoneUrl.replace(/^https:\/\//, "");

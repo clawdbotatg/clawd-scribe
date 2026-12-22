@@ -16,6 +16,7 @@ const { generateNotes } = require("./summarize");
 const { ClaudePool, readTokens } = require("./claude");
 const { Wingman } = require("./wingman");
 const { meetingPicture } = require("./screen");
+const { setupTeleprompter, obsInstalled } = require("./obs");
 const { sttInstalled } = require("./transcribe");
 const { diarizeMeeting, modelsAvailable } = require("./diarize");
 const phoneImport = require("./import");
@@ -612,6 +613,7 @@ async function handle(req, res) {
           watcher: watcherStatus,
           captureDead,
           wingman: readTokens(config.wingman.tokensFile).length > 0, // can it be turned on
+          obs: obsInstalled(), // show the teleprompter button
           generating: [...generating],
           // Where OTHER machines reach this server — the connect-Claude snippet
           // uses it so a pasted MCP URL works off-box (location.origin may say
@@ -700,6 +702,10 @@ async function handle(req, res) {
       // POST /api/record/stop
       if (req.method === "POST" && parts[1] === "record" && parts[2] === "stop") {
         return json(res, 200, (await stopRecording()) || {});
+      }
+      // POST /api/teleprompter — put the meeting on the OBS teleprompter
+      if (req.method === "POST" && parts[1] === "teleprompter") {
+        return json(res, 200, await setupTeleprompter(config));
       }
       // POST /api/wingman  { on, meetingId }  turn it on/off for this recording
       // POST /api/wingman/ask   { q, look }  the user's own question; look = with

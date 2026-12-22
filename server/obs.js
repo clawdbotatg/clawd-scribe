@@ -1,0 +1,213 @@
+// "Set up OBS teleprompter": points the teleprompter scene's screen capture at
+// the meeting window, mirrors it for the glass, puts the scene in OBS's
+// preview (studio mode) and makes sure the Preview projector fills the
+// teleprompter display. Talks to OBS over its built-in WebSocket server.
+//
+// Never touches the program scene: that is the camera people on the call see.
+// Everything already right is left alone, so pressing it twice changes nothing.
+const { execFile } = require("child_process");
+const crypto = require("crypto");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const WebSocket = require("ws");
+
+const BIN = path.join(__dirname, "..", "native", "meetshot");
+const OBS_CONFIG = path.join(os.homedir(), "Library/Application Support/obs-studio/plugin_config/obs-websocket/config.json");
+const WINDOW_CAPTURE = 1; // OBS's macOS screen capture: 0 display, 1 window, 2 app
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// How the meeting sits in the teleprompter scene, copied from a setup that
+// reads correctly in the glass (2026-12-22): mirrored left to right, fitted to
+// the canvas, and up a little so less of the browser's address bar shows.
+function layout(canvasW, canvasH) {
+  return {
+    scaleX: -1, scaleY: 1, rotation: 0, alignment: 5,
+    positionX: 0, positionY: -Math.round(canvasH / 24),
+    boundsType: "OBS_BOUNDS_SCALE_INNER", boundsAlignment: 0,
+    boundsWidth: canvasW, boundsHeight: canvasH,
+    cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0,
+  };
+}
+
+function obsSettings(file = OBS_CONFIG) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+const obsInstalled = () => fs.existsSync(OBS_CONFIG);
+
+// { meeting: {id,title,app} | null, windows: [{app,title,x,y,w,h}] front to back }
+function lookAtWindows(patterns) {
+  return new Promise((resolve, reject) => {
+    execFile(BIN, [JSON.stringify({ patterns, find: true })], { timeout: 6000 }, (e, out, err) => {
+      try {
+        if (!e) return resolve(JSON.parse(out));
+      } catch {}
+      console.error("[obs] window lookup failed:", String(err || (e && e.message) || out).trim().slice(0, 200));
+      reject(new Error("couldn't look at the windows on this Mac"));
+    });
+  });
+}
+
+const sha = (s) => crypto.createHash("sha256").update(s).digest("base64");
+
+// One connection; resolves to { call(type, data), close() }.
+function connect({ url, password }) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url, { handshakeTimeout: 3000 });
+    const waiting = new Map();
+    let n = 0;
+    const timer = setTimeout(() => fail(new Error("OBS didn't answer")), 5000);
+    const fail = (e) => {
+      clearTimeout(timer);
+      reject(e);
+      for (const w of waiting.values()) w.reject(e);
+      waiting.clear();
+      ws.terminate();
+    };
+    const call = (type, data = {}) => new Promise((res, rej) => {
+      const id = String(++n);
+      const t = setTimeout(() => { waiting.delete(id); rej(new Error(`OBS didn't answer ${type}`)); }, 5000);
+      waiting.set(id, {
+        resolve: (v) => { clearTimeout(t); res(v); },
+        reject: (e) => { clearTimeout(t); rej(e); },
+      });
+      ws.send(JSON.stringify({ op: 6, d: { requestType: type, requestId: id, requestData: data } }));
+    });
+    ws.on("error", (e) => fail(e.code === "ECONNREFUSED"
+      ? new Error("OBS isn't open (or its WebSocket server is off: OBS → Tools → WebSocket Server Settings)")
+      : e));
+    ws.on("close", (code) => fail(new Error(code === 4009 ? "OBS refused the WebSocket password" : "OBS closed the connection")));
+    ws.on("message", (raw) => {
+      const { op, d } = JSON.parse(raw);
+      if (op === 0) {
+        const a = d.authentication;
+        ws.send(JSON.stringify({ op: 1, d: {
+          rpcVersion: 1, eventSubscriptions: 0,
+          ...(a ? { authentication: sha(sha((password || "") + a.salt) + a.challenge) } : {}),
+        } }));
+      } else if (op === 2) {
+        clearTimeout(timer);
+        resolve({ call, close: () => ws.close() });
+      } else if (op === 7) {
+        const w = waiting.get(d.requestId);
+        waiting.delete(d.requestId);
+        if (!w) return;
+        if (d.requestStatus.result) w.resolve(d.responseData || {});
+        else w.reject(new Error(`OBS: ${d.requestStatus.comment || d.requestType + " failed"}`));
+      }
+    });
+  });
+}
+
+const isPreview = (w) => /^OBS/.test(w.app) && /^Projector - Preview/.test(w.title);
+// how much of the display this window covers, 0..1
+function covers(w, m) {
+  const x = Math.min(w.x + w.w, m.monitorPositionX + m.monitorWidth) - Math.max(w.x, m.monitorPositionX);
+  const y = Math.min(w.y + w.h, m.monitorPositionY + m.monitorHeight) - Math.max(w.y, m.monitorPositionY);
+  return x > 0 && y > 0 ? (x * y) / (m.monitorWidth * m.monitorHeight) : 0;
+}
+// The Preview projector fills the display and no big window is in front of it.
+function projectorUp(windows, monitor) {
+  const front = windows.find((w) => covers(w, monitor) > 0.5);
+  return !!front && isPreview(front) && covers(front, monitor) > 0.95;
+}
+
+async function setup(config, { look = lookAtWindows, wait = sleep } = {}) {
+  const { scene, display } = config.obs;
+  const seen = await look(config.watcher.patterns);
+  if (!seen.meeting) throw new Error("No meeting window in view. Open the call and keep its tab in front, then press again.");
+
+  const file = obsSettings() || {};
+  const obs = await connect({
+    url: config.obs.url || `ws://127.0.0.1:${file.server_port || 4455}`,
+    password: config.obs.password || file.server_password,
+  });
+  try {
+    const { scenes } = await obs.call("GetSceneList");
+    if (!scenes.some((s) => s.sceneName === scene)) throw new Error(`OBS has no scene called “${scene}”`);
+    const { sceneItems } = await obs.call("GetSceneItemList", { sceneName: scene });
+    const item = sceneItems.find((i) => i.inputKind === "screen_capture");
+    if (!item) throw new Error(`The “${scene}” scene in OBS has no macOS Screen Capture`);
+    // looked up by name every time: OBS renumbers displays
+    const { monitors } = await obs.call("GetMonitorList");
+    const monitor = monitors.find((m) => m.monitorName.toLowerCase().includes(display.toLowerCase()));
+    if (!monitor) throw new Error(`The teleprompter display (${display}) isn't connected`);
+
+    // 1. the capture shows the meeting window
+    const { inputSettings } = await obs.call("GetInputSettings", { inputName: item.sourceName });
+    if (inputSettings.type !== WINDOW_CAPTURE || inputSettings.window !== seen.meeting.id) {
+      await obs.call("SetInputSettings", {
+        inputName: item.sourceName, overlay: true,
+        inputSettings: { type: WINDOW_CAPTURE, window: seen.meeting.id },
+      });
+      await wait(700); // until then it still reports the old window's size (step 5)
+    }
+    const where = { sceneName: scene, sceneItemId: item.sceneItemId };
+    if (!item.sceneItemEnabled) await obs.call("SetSceneItemEnabled", { ...where, sceneItemEnabled: true });
+
+    // 2. mirrored and fitted
+    const { baseWidth, baseHeight } = await obs.call("GetVideoSettings");
+    const want = layout(baseWidth, baseHeight);
+    // OBS's own scale numbers don't matter while it fits to bounds, only their sign
+    const same = (k) => (k.startsWith("scale") ? Math.sign(item.sceneItemTransform[k]) === want[k] : item.sceneItemTransform[k] === want[k]);
+    if (!Object.keys(want).every(same)) await obs.call("SetSceneItemTransform", { ...where, sceneItemTransform: want });
+
+    // 3. studio mode, with the teleprompter as the preview
+    const { studioModeEnabled } = await obs.call("GetStudioModeEnabled");
+    if (!studioModeEnabled) {
+      await obs.call("SetStudioModeEnabled", { studioModeEnabled: true });
+      await wait(300);
+    }
+    const now = await obs.call("GetSceneList");
+    if (now.currentPreviewSceneName !== scene) await obs.call("SetCurrentPreviewScene", { sceneName: scene });
+
+    // 4. the Preview projector fills the teleprompter. OBS stacks a new one on
+    // top each time it's asked, so only ask when it isn't there.
+    if (!projectorUp(seen.windows, monitor)) {
+      await obs.call("OpenVideoMixProjector", {
+        videoMixType: "OBS_WEBSOCKET_VIDEO_MIX_TYPE_PREVIEW", monitorIndex: monitor.monitorIndex,
+      });
+      let up = false;
+      for (let i = 0; i < 6 && !up; i++) {
+        await wait(500);
+        up = projectorUp((await look(config.watcher.patterns)).windows, monitor);
+      }
+      if (!up) throw new Error(`OBS didn't put the Preview projector on ${display}`);
+    }
+
+    // 5. a picture is really arriving (an empty capture has no size)
+    const picture = async () => {
+      for (let i = 0; i < 6; i++) {
+        const { sceneItemTransform: t } = await obs.call("GetSceneItemTransform", where);
+        if (t.sourceWidth > 1 && t.sourceHeight > 1) return true;
+        await wait(500);
+      }
+      return false;
+    };
+    if (!(await picture())) {
+      await obs.call("PressInputPropertiesButton", { inputName: item.sourceName, propertyName: "reactivate_capture" });
+      if (!(await picture())) throw new Error("OBS is pointed at the meeting but gets no picture from it");
+    }
+
+    return {
+      title: seen.meeting.title,
+      // the one thing here only the user should change
+      warning: now.currentProgramSceneName === scene
+        ? `“${scene}” is also OBS's live scene, so the call sees it instead of your camera` : null,
+    };
+  } finally {
+    obs.close();
+  }
+}
+
+let running = null; // two quick presses share one run
+function setupTeleprompter(config) {
+  running = running || setup(config).finally(() => { running = null; });
+  return running;
+}
+
+module.exports = { setupTeleprompter, setup, obsInstalled, projectorUp, layout };

@@ -133,6 +133,14 @@ const DEFAULTS = {
     fast: "claude-haiku-5-5", // spots questions, gives the quick answer
     smart: "claude-opus-5-6", // everything else
   },
+  // "Set up OBS teleprompter" (server/obs.js). The button shows when OBS is
+  // installed. Port and password come from OBS's own settings unless set here.
+  obs: {
+    scene: "teleprompter", // the scene holding the macOS Screen Capture
+    display: "CF15T", // the teleprompter's display name, or part of it
+    url: null,
+    password: null,
+  },
   // Stop a recording nobody stopped (server/autostop.js). Minutes; 0 = rule off.
   autoStop: {
     quietMin: 10, // far side quiet this long, at any point
@@ -207,6 +215,7 @@ function load() {
     autoStop: { ...DEFAULTS.autoStop, ...(cfg.autoStop || {}) },
     chat: { ...DEFAULTS.chat, ...(cfg.chat || {}) },
     wingman: { ...DEFAULTS.wingman, ...(cfg.wingman || {}) },
+    obs: { ...DEFAULTS.obs, ...(cfg.obs || {}) },
     https: { ...DEFAULTS.https, ...(cfg.https || {}) },
   };
   merged.stt = { ...DEFAULTS.stt, ...(cfg.stt || {}) };
