@@ -22,15 +22,17 @@ button:disabled { opacity: .35; }
 #ask { background: var(--gold); color: #1d1605; border-radius: 16px; padding: 14px 24px; font-size: 38px; line-height: 1.2; font-weight: 700; }
 #ask b { display: block; font-size: 20px; text-transform: uppercase; letter-spacing: .05em; }
 main { flex: 1; min-height: 0; display: flex; gap: 24px; }
-#card { flex: 1 1 0; min-width: 0; overflow-y: auto; background: var(--panel); border: 2px solid var(--line); border-radius: 20px; padding: 30px 36px; overflow-wrap: anywhere; touch-action: pan-y; }
-#q { font-size: 26px; color: var(--gold); font-weight: 600; margin-bottom: 12px; }
-#a { font-size: 38px; line-height: 1.2; font-weight: 600; white-space: pre-wrap; }
-#a.mid { font-size: 32px; }
-#a.long { font-size: 27px; font-weight: 400; line-height: 1.35; }
-#a.idle { color: var(--dim); font-weight: 400; }
-#more { font-size: 25px; color: var(--dim); margin-top: 22px; }
-#note { font-size: 20px; color: var(--dim); margin-top: 22px; }
-#note.wrong { color: var(--red); }
+#card { flex: 1 1 0; min-width: 0; overflow-y: auto; background: var(--panel); border: 2px solid var(--line); border-radius: 20px; padding: 24px 28px 24px 14px; overflow-wrap: anywhere; touch-action: pan-y; }
+#empty { font-size: 30px; color: var(--dim); }
+.qa { padding: 0 0 20px 18px; margin-bottom: 20px; border-left: 4px solid transparent; border-bottom: 2px solid var(--line); }
+#qa .qa:first-child, #saidBox { border-left-color: var(--gold); }
+#qa .qa:last-child { border-bottom: none; }
+.q { font-size: 23px; color: var(--gold); font-weight: 600; margin-bottom: 4px; }
+.a { font-size: 30px; line-height: 1.25; font-weight: 600; white-space: pre-wrap; }
+.a.long { font-size: 24px; font-weight: 400; line-height: 1.35; }
+.more { font-size: 22px; color: var(--dim); margin-top: 8px; }
+.note { font-size: 18px; color: var(--dim); margin-top: 8px; }
+.note.wrong { color: var(--red); }
 aside { flex: 0 0 25%; min-width: 0; overflow-y: auto; overflow-wrap: anywhere; touch-action: pan-y; }
 #topicsCol { flex-basis: 27%; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); border: 2px solid var(--line); border-radius: 20px; padding: 22px 0 0 22px; }
 #topicsBox { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 18px 22px 0; touch-action: pan-y; }
@@ -42,7 +44,4 @@ li.cur { border-color: var(--gold); color: var(--text); }
 li b { display: block; color: var(--text); font-size: 27px; }
 li i { display: block; color: var(--gold); font-style: normal; }
 footer { display: flex; align-items: center; gap: 16px; }
-#prev, #next { width: 150px; font-size: 60px; line-height: 1; padding-bottom: 10px; }
-#count { min-width: 150px; text-align: center; color: var(--dim); }
-#count.new { color: var(--gold); font-weight: 700; }
 #said { margin-left: auto; }

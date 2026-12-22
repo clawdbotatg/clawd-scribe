@@ -1,12 +1,11 @@
-// The second screen's page (server/glance.js). Shows the newest question by
-// itself; after a tap on an arrow it stays put for a while, so an answer being
-// read isn't pulled away.
+// The second screen's page (server/glance.js). Questions are a list, newest on
+// top. Dragged down, it stays put while new ones arrive, and goes back to the
+// newest once nobody has touched it for a while.
 const $ = (id) => document.getElementById(id);
 const HOLD = 30e3;
 let data = null;
-let at = -1; // which question is showing
-let heldUntil = 0;
-let said = null; // "what did they just say?" covers the card until dismissed
+let touched = 0;
+let said = null; // "what did they just say?", on top of the list until tapped
 let ws = null;
 
 function set(id, text) {
@@ -22,35 +21,47 @@ function note(x) {
   return (x.wrong ? "corrected: the first answer was wrong" : "✓ checked") + from;
 }
 
-function card(q, a, more, foot, wrong) {
-  if ($("q").textContent !== q) $("card").scrollTop = 0;
-  set("q", q);
-  set("a", a);
-  $("a").className = a.length > 320 ? "long" : a.length > 150 ? "mid" : "";
-  set("more", more);
-  set("note", foot);
-  $("note").className = wrong ? "wrong" : "";
+// Each question keeps its own node, redrawn only when it changed.
+function drawQa(qa) {
+  const box = $("card");
+  const list = $("qa");
+  // scrolled down: hold on to the first question in view
+  const top = box.getBoundingClientRect().top;
+  const held = box.scrollTop > 0 && [...list.children].find((n) => n.getBoundingClientRect().bottom > top);
+  const was = held && held.getBoundingClientRect().top;
+  while (list.children.length > qa.length) list.firstChild.remove();
+  qa.forEach((x, i) => {
+    let n = list.children[list.children.length - 1 - i]; // oldest is last
+    if (!n) {
+      n = document.createElement("div");
+      n.className = "qa";
+      list.prepend(n);
+    }
+    const key = JSON.stringify(x);
+    if (n.dataset.key === key) return;
+    n.dataset.key = key;
+    const a = x.a || "…";
+    n.replaceChildren(...[
+      ["q", x.q], [a.length > 250 ? "a long" : "a", a], ["more", x.more],
+      [x.wrong || x.state === "failed" ? "note wrong" : "note", note(x)],
+    ].filter(([, text]) => text).map(([cls, text]) => {
+      const d = document.createElement("div");
+      d.className = cls;
+      d.textContent = text;
+      return d;
+    }));
+  });
+  if (held && held.isConnected) box.scrollTop += held.getBoundingClientRect().top - was;
 }
 
 function draw() {
   if (!data) return;
   const { qa, now, topics } = data;
-  const last = qa.length - 1;
-  if (at < 0 || at > last || Date.now() > heldUntil) at = last;
-
-  if (said !== null) card("What they just said", said, "", "");
-  else if (at < 0) {
-    card("", "Listening. Questions and answers show up here.", "", "");
-    $("a").className = "mid idle";
-  } else {
-    const x = qa[at];
-    card(x.q, x.a || "…", x.more || "", note(x), x.wrong || x.state === "failed");
-  }
-  $("prev").disabled = said === null && at <= 0;
-  $("next").disabled = said === null && at >= last;
-  const behind = last - at;
-  set("count", last < 0 ? "" : behind > 0 && said === null ? `${behind} newer` : `${at + 1} of ${last + 1}`);
-  $("count").className = behind > 0 && said === null ? "new" : "";
+  $("saidBox").hidden = said === null;
+  set("saidText", said || "");
+  $("empty").hidden = qa.length > 0 || said !== null;
+  drawQa(qa);
+  if (Date.now() - touched > HOLD && $("card").scrollTop > 0) $("card").scrollTo({ top: 0, behavior: "smooth" });
 
   set("topic", (now && now.topic) || data.title || "Wingman");
   $("ask").hidden = !(now && now.ask);
@@ -83,26 +94,17 @@ function draw() {
   }
 }
 
-function step(by) {
-  if (said !== null) said = null; // the arrows first bring the questions back
-  else if (data) at = Math.max(0, Math.min(data.qa.length - 1, at + by));
-  heldUntil = data && at < data.qa.length - 1 ? Date.now() + HOLD : 0;
-  draw();
+for (const ev of ["pointerdown", "pointermove", "wheel"]) {
+  $("card").addEventListener(ev, () => { touched = Date.now(); }, { passive: true });
 }
-$("prev").onclick = () => step(-1);
-$("next").onclick = () => step(1);
-addEventListener("keydown", (e) => {
-  if (e.key === "ArrowLeft") step(-1);
-  if (e.key === "ArrowRight") step(1);
-});
-let from = null;
-$("card").onpointerdown = (e) => { from = { x: e.clientX, y: e.clientY }; };
-addEventListener("pointerup", (e) => {
-  const dx = from ? e.clientX - from.x : 0;
-  if (Math.abs(dx) > 90 && Math.abs(dx) > 2 * Math.abs(e.clientY - from.y)) step(dx > 0 ? -1 : 1);
-  from = null;
-});
-addEventListener("pointercancel", () => { from = null; });
+$("saidBox").onclick = () => {
+  said = null;
+  draw();
+};
+function toTop() {
+  touched = 0;
+  $("card").scrollTop = 0;
+}
 
 // macOS sends a finger on a touch screen as a mouse, which doesn't scroll:
 // drag the columns by hand, with a little glide after letting go.
@@ -161,6 +163,7 @@ $("said").onclick = async () => {
   $("said").disabled = true;
   said = "…";
   draw();
+  toTop();
   try {
     const { text } = await post("said");
     if (said !== null) said = text;
@@ -174,8 +177,8 @@ $("said").onclick = async () => {
 $("look").onclick = async () => {
   $("look").disabled = true;
   said = null;
-  heldUntil = 0; // go to its answer
   draw();
+  toTop(); // its answer comes in there
   try {
     await post("look");
   } catch (e) {
@@ -200,7 +203,7 @@ function connect() {
   };
 }
 connect();
-setInterval(draw, 2000); // lets go of a held question
+setInterval(draw, 2000); // goes back to the newest
 
 let idle;
 addEventListener("pointermove", () => {

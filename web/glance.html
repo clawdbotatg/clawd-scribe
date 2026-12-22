@@ -15,10 +15,9 @@
 <div id="ask" hidden><b>They want you to</b><span id="askText"></span></div>
 <main>
   <section id="card">
-    <div id="q"></div>
-    <div id="a"></div>
-    <div id="more"></div>
-    <div id="note"></div>
+    <div id="empty">Listening. Questions and answers show up here.</div>
+    <div id="saidBox" class="qa" hidden><div class="q">What they just said</div><div id="saidText" class="a"></div><div class="note">tap to close</div></div>
+    <div id="qa"></div>
   </section>
   <aside id="sofar">
     <h2>Now</h2><p id="now"></p>
@@ -31,9 +30,6 @@
   </aside>
 </main>
 <footer>
-  <button id="prev" aria-label="Older question">‹</button>
-  <span id="count"></span>
-  <button id="next" aria-label="Newer question">›</button>
   <button id="said">What did they just say?</button>
   <button id="look">Look at the screen</button>
 </footer>
