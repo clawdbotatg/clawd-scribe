@@ -18,7 +18,7 @@ const { speakerLabel } = require("./summarize");
 const NOW_EVERY = 25e3;
 const NOW_SOON = 8e3; // when somebody may just have asked for something
 const NOW_CALLED = 2e3; // when somebody said the user's name or "what do you think"
-const ASK_KEPT = 120e3; // an ask stays up this long after it was settled
+const ASK_SHOWN = 90e3; // an ask goes away by itself after this
 const TOPICS_EVERY = 180e3;
 const TOPICS_MIN = 30e3; // even when the subject changes
 const TODOS_EVERY = 40e3;
@@ -173,7 +173,7 @@ class Wingman extends EventEmitter {
         const { tokens, mapped, ...data } = old;
         this.tokens = tokens || 0;
         this.mapped = new Set(mapped || []);
-        this.data = { ...this.data, ...data, on: true, error: null };
+        this.data = { ...this.data, ...data, ask: null, on: true, error: null };
       }
       for (const x of this.data.qa) if (x.state !== "checked" && !x.mine) x.state = "quick-only";
       this.settleDefs();
@@ -257,8 +257,8 @@ class Wingman extends EventEmitter {
   tick() {
     if (!this.on_) return;
     const now = Date.now();
-    if (this.data.ask && !this.data.ask.hidden && this.data.ask.until && now > this.data.ask.until) {
-      this.data.ask = null;
+    if (this.data.ask && !this.data.ask.hidden && now > this.data.ask.until) {
+      this.data.ask.hidden = true; // kept, so the same one doesn't come straight back
       this.push();
     }
     if ((this.toSpot.length || Object.keys(this.rough).length) && now >= this.spotAfter) this.job("spot", () => this.spot());
@@ -448,20 +448,21 @@ class Wingman extends EventEmitter {
     if (this.on_) this.push();
   }
 
-  // What the user is being asked. It stays until they hide it, a new one comes,
-  // or a while after it was settled: they may still be reading, or answering.
+  // What the user is being asked. It goes away when its time is up, when they
+  // hide it, or when a new one comes. Being settled only dims it: they may
+  // still be reading, or answering.
   setAsk(text, more) {
     const old = this.data.ask;
     if (text && old && old.text === text) {
-      if (!old.hidden) Object.assign(old, { more: more || old.more, until: null });
+      if (!old.hidden) Object.assign(old, { more: more || old.more, settled: false });
     } else if (text) {
-      this.data.ask = { id: crypto.randomBytes(4).toString("hex"), text, more, until: null, hidden: false };
-    } else if (this.askOpen()) old.until = Date.now() + ASK_KEPT;
+      this.data.ask = { id: crypto.randomBytes(4).toString("hex"), text, more, until: Date.now() + ASK_SHOWN, settled: false, hidden: false };
+    } else if (this.askOpen()) old.settled = true;
   }
 
   askOpen() {
     const a = this.data.ask;
-    return !!a && !a.hidden && !a.until;
+    return !!a && !a.hidden && !a.settled;
   }
 
   hideAsk(id) {

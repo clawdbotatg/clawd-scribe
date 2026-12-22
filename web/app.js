@@ -932,14 +932,14 @@ function renderWingman() {
   $("wingError").classList.toggle("hidden", !w.error);
   $("wingError").textContent = w.error ? "Claude: " + w.error : "";
   const n = w.now;
-  const ask = w.ask && !w.ask.hidden ? w.ask : null;
+  const ask = w.ask && !w.ask.hidden && w.ask.until > Date.now() ? w.ask : null;
   // hard words can be clicked while Wingman is on
   const te = (text) => !on ? esc(text) : splitTerms(text, w.terms).map((p) => (p.term ? `<span class="term">${esc(p.text)}</span>` : esc(p.text))).join("");
   renderWingPop(on);
   setHtml("wingNow", !on ? "" : !n ? '<p class="wing-dim">Listening…</p>'
     : `<div class="wing-h">Now${n.topic ? " · " + esc(n.topic) : ""}<span id="wingAge"></span></div>` +
       `<p>${te(n.text || "")}</p>` +
-      (ask ? `<p class="wing-ask"><button id="wingAskHide" data-id="${esc(ask.id)}">Hide</button><b>${ask.until ? "They asked" : "Ask"}:</b> ${te(ask.text)}</p>${ask.more ? `<p>${te(ask.more)}</p>` : ""}${ask.until ? `<i class="wing-time" data-until="${Number(ask.until)}"></i>` : ""}` : '<p class="wing-dim">Nobody is asking you for anything.</p>') +
+      (ask ? `<p class="wing-ask"><button id="wingAskHide" data-id="${esc(ask.id)}">Hide</button><b>${ask.settled ? "They asked" : "Ask"}:</b> ${te(ask.text)}</p>${ask.more ? `<p>${te(ask.more)}</p>` : ""}<i class="wing-time" data-until="${Number(ask.until)}"></i>` : '<p class="wing-dim">Nobody is asking you for anything.</p>') +
       ((n.recent || []).length ? `<div class="wing-h">Recent</div><ul class="wing-recent">${n.recent.map((x) => `<li>${te(x)}</li>`).join("")}</ul>` : ""));
   runTimes("wingNow");
   wingAge();

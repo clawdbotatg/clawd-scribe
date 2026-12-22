@@ -21,7 +21,7 @@ button:disabled { opacity: .35; }
 #hide { min-height: 56px; width: 72px; padding: 0; color: var(--dim); }
 #ask { position: relative; overflow: hidden; display: flex; align-items: center; gap: 24px; background: var(--gold); color: #1d1605; border-radius: 16px; padding: 14px 24px; font-size: 38px; line-height: 1.2; font-weight: 700; }
 #ask > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-#ask .time { background: #1d1605; }
+#ask .time { background: #1d1605; height: 10px; }
 #ask.settled { background: #a98a2b; }
 #askHide { flex: none; min-height: 76px; font-size: 26px; color: #1d1605; background: none; border-color: #1d1605; }
 #ask b { display: block; font-size: 20px; text-transform: uppercase; letter-spacing: .05em; }

@@ -226,13 +226,14 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   await until(() => nows().length === n1 + 1 && !w.busy.now, "ask picked up early");
   assert.ok(nows().pop().prompt.includes("login by Friday"));
 
-  // an ask stays after it is settled, until hidden, replaced or its time is up
+  // an ask goes when hidden, replaced or its time is up; settled only dims it
   w.setAsk("Pick a venue", "Two options.");
   const ask1 = w.data.ask;
   w.setAsk(null, null);
-  assert.ok(w.data.ask === ask1 && ask1.until > Date.now() + 100e3);
+  assert.ok(w.data.ask === ask1 && ask1.settled && ask1.until > Date.now() + 80e3);
+  const up1 = ask1.until;
   w.setAsk("Pick a venue", null);
-  assert.deepStrictEqual([ask1.until, ask1.more], [null, "Two options."], "asked again: open again");
+  assert.deepStrictEqual([ask1.until, ask1.settled, ask1.more], [up1, false, "Two options."], "asked again: open again, same time left");
   w.hideAsk("someotherid");
   assert.strictEqual(ask1.hidden, false);
   w.hideAsk(ask1.id);
@@ -242,7 +243,8 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   assert.deepStrictEqual([w.data.ask.text, w.data.ask.hidden], ["Sign the form", false]);
   w.data.ask.until = Date.now() - 1;
   w.tick();
-  assert.strictEqual(w.data.ask, null);
+  w.setAsk("Sign the form", null);
+  assert.strictEqual(w.data.ask.hidden, true, "gone when its time is up, and stays gone");
 
   const plain2 = fake.ask;
   // called by name: looked at right away; talking about Austinites isn't that

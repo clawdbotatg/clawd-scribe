@@ -177,19 +177,22 @@ function draw() {
   if (Date.now() - touched > HOLD && $("card").scrollTop > 0) $("card").scrollTo({ top: 0, behavior: "smooth" });
 
   set("topic", (now && now.topic) || data.title || "Wingman");
-  const ask = data.ask && !data.ask.hidden ? data.ask : null;
+  // its time runs from when this page first saw it
+  let ask = data.ask && !data.ask.hidden ? data.ask : null;
+  const askKey = ask ? `${ask.id} ${ask.until}` : "";
+  if (ask && !ends.has(askKey)) ends.set(askKey, Date.now() + ask.until - data.sent);
+  if (ask && ends.get(askKey) <= Date.now()) ask = null;
   $("ask").hidden = !ask;
   if (ask) {
-    $("ask").className = ask.until ? "settled" : "";
-    set("askHead", ask.until ? "They wanted you to" : "They want you to");
+    $("ask").className = ask.settled ? "settled" : "";
+    set("askHead", ask.settled ? "They wanted you to" : "They want you to");
     rich($("askText"), ask.text);
     rich($("askMore"), ask.more || "");
-    const key = ask.until ? `${ask.id} ${ask.until}` : "";
-    if ($("ask").dataset.time !== key) {
-      $("ask").dataset.time = key;
+    if ($("ask").dataset.time !== askKey) {
+      $("ask").dataset.time = askKey;
       const old = $("ask").querySelector(".time");
       if (old) old.remove();
-      if (key) $("ask").append(timeBar(Date.now() + ask.until - data.sent));
+      $("ask").append(timeBar(ends.get(askKey)));
     }
   }
   rich($("now"), (now && now.text) || "Listening…");
