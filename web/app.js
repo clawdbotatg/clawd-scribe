@@ -967,6 +967,8 @@ function renderWingman() {
 
 // what a clicked word means
 let wingWord = null;
+let wingAround = "";
+let wingMore = false;
 function renderWingPop(on) {
   if (!on) wingWord = null;
   $("wingPop").classList.toggle("hidden", !wingWord);
@@ -974,6 +976,8 @@ function renderWingPop(on) {
   const d = (state.current.wingman.defs || []).find((x) => x.key === wingWord.toLowerCase().replace(/\s+/g, " "));
   const link = d && /^https?:\/\//i.test(d.url || "") ? ` · <a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">source</a>` : "";
   setHtml("wingPop", `<button id="wingPopClose">✕</button><b>${esc(wingWord)}</b><p>${esc((d && d.text) || (d && d.state === "failed" ? "Couldn't look it up. Click the word to try again." : "Looking it up…"))}</p>` +
+    (wingMore && d ? `<p>${esc(d.more || (d.moreState === "failed" ? "Couldn't get more. Click again." : "…"))}</p>` : "") +
+    (d && d.text && (!wingMore || d.moreState === "failed") ? '<button id="wingPopSay">Say more…</button> ' : "") +
     (d && d.text ? `<span class="wing-note">${d.state === "checked" ? "✓ checked" : d.state === "checking" ? "quick answer, checking…" : "quick answer, not checked"}${link}</span>` : ""));
 }
 $("wingPop").onclick = (ev) => {
@@ -981,15 +985,25 @@ $("wingPop").onclick = (ev) => {
     wingWord = null;
     renderWingPop(true);
   }
+  if (ev.target.id === "wingPopSay") {
+    wingMore = true;
+    ev.target.disabled = true;
+    wingDefine(true);
+  }
 };
+function wingDefine(more) {
+  api("POST", "wingman/define", { word: wingWord, around: wingAround, more }).catch((e) => toast(e.message));
+}
 $("wingBody").addEventListener("click", (ev) => {
   const el = ev.target.closest(".term");
   if (!el) return;
   ev.stopPropagation(); // a topic around it would jump
   ev.preventDefault();
   wingWord = el.textContent;
+  wingMore = false;
+  wingAround = el.closest("li, .wing-qa, .wing-topic, p").textContent.slice(0, 500);
   renderWingPop(true);
-  api("POST", "wingman/define", { word: wingWord, around: el.closest("li, .wing-qa, .wing-topic, p").textContent.slice(0, 500) }).catch((e) => toast(e.message));
+  wingDefine(false);
 }, true);
 
 function wingAge() {

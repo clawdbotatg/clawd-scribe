@@ -272,9 +272,18 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   slow();
   await looking;
   assert.deepStrictEqual(w.data.defs, [{ key: "sfi", term: "SFI", text: "Right meaning.", state: "checked", url: "https://example.org/sfi" }]);
-  const n3 = sent.length;
+  let n3 = sent.length;
   await w.define("sfi", "");
   assert.strictEqual(sent.length, n3);
+  // say more: only when asked for, and once
+  fake.ask = async (o) => { sent.push(o); return { text: "Longer.\nhttps://example.org/more", tokens: 1 }; };
+  await w.defineMore("nope", "");
+  assert.strictEqual(sent.length, n3);
+  await w.defineMore("SFI", "");
+  await w.defineMore("SFI", "");
+  assert.strictEqual(sent.length, n3 + 1);
+  assert.ok(sent.pop().prompt.includes("they read: Right meaning."));
+  assert.deepStrictEqual([w.data.defs[0].more, w.data.defs[0].moreState, w.data.defs[0].text], ["Longer.", "done", "Right meaning."]);
   fake.ask = async () => { throw new Error("down"); };
   await w.define("CFI", "");
   assert.strictEqual(w.data.defs[1].state, "failed");

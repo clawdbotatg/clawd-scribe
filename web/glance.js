@@ -117,12 +117,17 @@ function drawTodos(todos = []) {
 
 // A tapped word: what it means, on top of everything until closed.
 let popped = null;
+let poppedAround = "";
+let sayMore = false; // "Say more" was tapped for this word
 function drawPop() {
   $("pop").hidden = !popped;
   if (!popped) return;
   const d = (data.defs || []).find((x) => x.key === popped.toLowerCase().replace(/\s+/g, " "));
   set("popTerm", popped);
   rich($("popText"), (d && d.text) || (d && d.state === "failed" ? "Couldn't look it up. Tap the word to try again." : "Looking it up…"));
+  const more = sayMore && d ? d.more || (d.moreState === "failed" ? "Couldn't get more. Tap again." : "…") : "";
+  rich($("popMore"), more);
+  $("popSay").hidden = !d || !d.text || d.state === "failed" || (sayMore && d.moreState !== "failed");
   let from = "";
   try { from = d && d.url ? " · " + new URL(d.url).hostname.replace(/^www\./, "") : ""; } catch {}
   set("popNote", !d || !d.text ? "" : d.state === "checked" ? "✓ checked" + from : d.state === "checking" ? "quick answer, checking…" : "quick answer, not checked");
@@ -142,12 +147,24 @@ addEventListener("click", (e) => {
   e.stopPropagation(); // the box around it has its own tap
   if (down && (down.moving || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12)) return;
   popped = word.textContent;
-  const around = word.closest("li, .qa, p, #popText, #ask") || word.parentElement;
+  sayMore = false;
+  poppedAround = (word.closest("li, .qa, p, #popText, #popMore, #ask") || word.parentElement).textContent.slice(0, 500);
+  $("popCard").scrollTop = 0;
   drawPop();
-  fetch("define", { method: "POST", body: JSON.stringify({ word: popped, around: around.textContent.slice(0, 500) }) })
+  define(false);
+}, true);
+function define(more) {
+  fetch("define", { method: "POST", body: JSON.stringify({ word: popped, around: poppedAround, more }) })
     .then((r) => { if (!r.ok) throw new Error("couldn't look that up"); })
     .catch((err) => { popped = null; drawPop(); fail(err.message); });
-}, true);
+}
+$("popSay").onclick = () => {
+  sayMore = true;
+  const d = data.defs.find((x) => x.key === popped.toLowerCase().replace(/\s+/g, " "));
+  if (d.moreState === "failed") d.moreState = null; // "…" until the server's word
+  drawPop();
+  define(true);
+};
 
 function draw() {
   if (!data) return;
@@ -229,7 +246,7 @@ function toTop() {
 
 // macOS sends a finger on a touch screen as a mouse, which doesn't scroll:
 // drag the columns by hand, with a little glide after letting go.
-for (const el of [$("card"), $("sofar"), $("topicsBox")]) {
+for (const el of [$("card"), $("sofar"), $("topicsBox"), $("popCard")]) {
   let y = null;
   let speed = 0;
   let when = 0;

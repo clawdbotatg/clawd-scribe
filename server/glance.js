@@ -40,7 +40,7 @@ cat >/dev/null
 class Glance extends EventEmitter {
   // screen: { ssh: "user@host", name }; state() -> what the page shows;
   // act: { said(), look(), todo(id, yes), hideAsk(id),
-  // define(word, around) }; run = spawn (tests)
+  // define(word, around, more) }; run = spawn (tests)
   constructor(screen, { state, act, run = spawn, flags }) {
     super();
     this.screen = screen;
@@ -174,9 +174,9 @@ class Glance extends EventEmitter {
       if (req.method === "POST" && what === "define") {
         let body = "";
         for await (const d of req) if ((body += d).length > 5000) throw new Error("too long");
-        const { word, around } = JSON.parse(body);
+        const { word, around, more } = JSON.parse(body);
         send(200, "{}"); // the answer comes with the live feed
-        return this.act.define(word, around).catch((e) => console.error("[glance] define:", e.message));
+        return this.act.define(word, around, more === true).catch((e) => console.error("[glance] define:", e.message));
       }
       const ask = req.method === "POST" && what.match(/^ask\/(\w+)\/hide$/);
       if (ask) {

@@ -277,6 +277,7 @@ button.record:hover { filter: brightness(1.1); }
 .term:hover { background: #f3e5b0; }
 #wingPop { position: fixed; right: 24px; bottom: 24px; width: 380px; max-height: 60vh; overflow-y: auto; z-index: 50; background: #fffaf0; border: 2px solid #e1ad01; border-radius: 12px; padding: 14px 16px; box-shadow: 0 8px 30px #0003; }
 #wingPop p { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#wingPopSay { font-size: 12px; padding: 4px 12px; }
 #wingPopClose { float: right; padding: 2px 9px; margin-left: 8px; }
 .wing-recent { margin: 2px 0 6px; padding-left: 18px; }
 .wing-ask { font-size: 15px; }

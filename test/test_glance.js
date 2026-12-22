@@ -68,7 +68,7 @@ function fakeSsh(cmd, args) {
   assert.strictEqual(looks, 1);
 
   await fetch(here + "define", { method: "POST", body: JSON.stringify({ word: "SFI", around: "x" }) });
-  assert.deepStrictEqual(defined, ["SFI", "x"]);
+  assert.deepStrictEqual(defined, ["SFI", "x", false]);
   assert.strictEqual((await fetch(here + "terms.js")).status, 200);
 
   // the connection drops: said so, tried again

@@ -142,7 +142,7 @@ nothing new is open on your network. If that Mac can't be reached, the panel in 
 page works as usual.
 
 **Hard words** (acronyms, EIPs, projects, jargon) are underlined: click one for what it
-means here. It is looked up at that moment.
+means here in a few words, then **Say more…** for the details. Looked up at that moment.
 
 **To-dos.** When you take something on during the call ("I'll reply to Jack"), Wingman
 offers to put it on your to-do list: Yes, No, or it goes away after 40 seconds. Set
