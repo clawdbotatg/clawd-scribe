@@ -33,16 +33,21 @@ main { flex: 1; min-height: 0; display: flex; gap: 24px; }
 .more { font-size: 22px; color: var(--dim); margin-top: 8px; }
 .note { font-size: 18px; color: var(--dim); margin-top: 8px; }
 .note.wrong { color: var(--red); }
-aside { flex: 0 0 25%; min-width: 0; overflow-y: auto; overflow-wrap: anywhere; touch-action: pan-y; }
-#topicsCol { flex-basis: 27%; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); border: 2px solid var(--line); border-radius: 20px; padding: 22px 0 0 22px; }
+aside { flex: 0 0 33%; min-width: 0; overflow-y: auto; overflow-wrap: anywhere; touch-action: pan-y; }
+#topicsCol { flex-basis: 25%; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); border: 2px solid var(--line); border-radius: 20px; padding: 22px 0 0 22px; }
 #topicsBox { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 18px 22px 0; touch-action: pan-y; }
 h2 { margin: 0 0 4px; font-size: 19px; text-transform: uppercase; letter-spacing: .06em; color: var(--gold); }
-aside p { margin: 0 0 22px; }
+aside p { margin: 0 0 20px; }
+#now { font-size: 30px; font-weight: 600; line-height: 1.25; }
+#recent { list-style: none; margin: 0 0 22px; padding: 0; font-size: 25px; line-height: 1.3; }
+#recent li { padding: 7px 0; border-top: 1px solid var(--line); }
+#recent li:first-child { border-top: none; }
+#tldr { font-size: 24px; color: var(--dim); }
 ol { list-style: none; margin: 0; padding: 0; color: var(--dim); font-size: 24px; }
-li { padding: 10px 0 10px 14px; border-left: 4px solid transparent; }
-li.cur { border-color: var(--gold); color: var(--text); }
-li b { display: block; color: var(--text); font-size: 27px; }
-li i { display: block; color: var(--gold); font-style: normal; }
+#topics li { padding: 10px 0 10px 14px; border-left: 4px solid transparent; }
+#topics li.cur { border-color: var(--gold); color: var(--text); }
+#topics li b { display: block; color: var(--text); font-size: 27px; }
+#topics li i { display: block; color: var(--gold); font-style: normal; }
 footer { display: flex; align-items: center; gap: 16px; }
 #said { margin-left: auto; flex: none; }
 #look { flex: none; }

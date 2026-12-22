@@ -107,8 +107,16 @@ function draw() {
   $("ask").hidden = !(now && now.ask);
   set("askText", (now && now.ask) || "");
   set("now", (now && now.text) || "Listening…");
-  $("recentBox").hidden = !(now && now.recent);
-  set("recent", (now && now.recent) || "");
+  const recent = (now && now.recent) || [];
+  $("recentBox").hidden = !recent.length;
+  if ($("recent").dataset.key !== JSON.stringify(recent)) {
+    $("recent").dataset.key = JSON.stringify(recent);
+    $("recent").replaceChildren(...recent.map((text) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      return li;
+    }));
+  }
   $("tldrBox").hidden = !data.tldr;
   set("tldr", data.tldr || "");
   const key = JSON.stringify(topics);

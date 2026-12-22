@@ -924,7 +924,8 @@ function renderWingman() {
   setHtml("wingNow", !on ? "" : !n ? '<p class="wing-dim">Listening…</p>'
     : `<div class="wing-h">Now${n.topic ? " · " + esc(n.topic) : ""}<span id="wingAge"></span></div>` +
       `<p>${esc(n.text || "")}</p>` +
-      (n.ask ? `<p class="wing-ask"><b>Ask:</b> ${esc(n.ask)}</p>` : '<p class="wing-dim">Nobody is asking you for anything.</p>'));
+      (n.ask ? `<p class="wing-ask"><b>Ask:</b> ${esc(n.ask)}</p>` : '<p class="wing-dim">Nobody is asking you for anything.</p>') +
+      ((n.recent || []).length ? `<div class="wing-h">Recent</div><ul class="wing-recent">${n.recent.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""));
   wingAge();
   // turned off or ended before the last lines were summarized: say so
   const end = state.current.transcript.reduce((m, s) => Math.max(m, s.end || s.t), 0);
