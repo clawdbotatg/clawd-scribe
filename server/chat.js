@@ -1,11 +1,12 @@
-// Meeting chat: read the call's chat (Google Meet, Jitsi or Zoom) out of the user's REAL Chrome tab
-// through the clawd-browser bridge (same bridge the calendar uses) while a
-// recording runs, and keep it as chat.json in the meeting folder.
+// Meeting chat: read the call's chat (Google Meet, Jitsi or Zoom) out of the
+// user's REAL Chrome tab through the clawd-browser bridge (same bridge the
+// calendar uses) while a recording runs, and keep it as chat.json in the
+// meeting folder.
 //
-// Read-only, like the calendar reads: the extension's `select` only, so the
-// call tab is never clicked, typed into, focused or debugger-attached. That
-// also means Meet must have rendered the messages itself — it does once the
-// chat panel has been opened in the call.
+// Read-only, like the calendar reads: only the extension's `select` (for Zoom
+// also `zoom_chat`), so the call tab is never clicked, typed into, focused or
+// debugger-attached. That also means Meet must have rendered the messages
+// itself — it does once the chat panel has been opened in the call.
 //
 // Jitsi (meet.jit.si or self-hosted) is read the same way from its chat
 // panel; see parseJitsi. Zoom's web client (a call joined in the browser,
@@ -17,8 +18,9 @@
 // extension.
 //
 // Meet deletes the chat when the call ends ("Continuous chat is turned off"),
-// and a Jitsi room's chat goes with the tab, so this polls during the recording and only ever ADDS: a message seen once
-// stays in chat.json even if the page later drops it.
+// and a Jitsi room's chat goes with the tab, so this polls during the
+// recording and only ever ADDS: a message seen once stays in chat.json even if
+// the page later drops it.
 const { EventEmitter } = require("events");
 const { makeClient } = require("./calendar-bridge");
 
@@ -266,12 +268,13 @@ function sourceOf(tab, jitsiHosts = []) {
   return null;
 }
 
-// `addOnly`: only messages we lack are taken — for a read poorer than the one
-// that filled the list (the DOM's text would undo a link the state read
-// spelled out).
 // Add what's new; never drop. A message that changed (an edit, a reaction, a
 // sender or exact send time learned later) is updated in place. → true if
 // changed.
+// `rich`: this read knows threads and reactions, so a missing one is gone.
+// `addOnly`: only messages we lack are taken — for a read poorer than the one
+// that filled the list (the DOM's text would undo a link the state read
+// spelled out).
 const EXTRA = ["replyTo", "edited", "files", "reactions"];
 function mergeChat(existing, incoming, { rich = false, addOnly = false } = {}) {
   const byId = new Map(existing.map((m) => [m.id, m]));

@@ -67,22 +67,19 @@ async function fetchEvents(config, { fresh = false } = {}) {
   if (!fresh && cache.events && cache.src === src && Date.now() - cache.at < (cal.cacheSec != null ? cal.cacheSec : 10) * 1000) {
     return cache.events;
   }
+  const range = ["--back", String(cal.lookbackMin || 240), "--fwd", String(lookaheadMs(config) / 60e3)];
   let events;
   if (src === "bridge") {
     events = await bridge.fetchEvents(cal.bridge || {});
   } else if (src === "gcal") {
     const g = cal.gcal || {};
-    const args = [GCALPEEK, "--back", String(cal.lookbackMin || 240), "--fwd", String(cal.lookaheadMin || 20)];
+    const args = [GCALPEEK, ...range];
     if (g.port) args.push("--port", String(g.port));
     if (g.profileDir) args.push("--profile", g.profileDir);
     if (g.binary) args.push("--binary", g.binary);
     events = await run(process.execPath, args, (g.timeoutSec || 90) * 1000);
   } else {
-    events = await run(
-      CALPEEK,
-      ["--back", String(cal.lookbackMin || 240), "--fwd", String(cal.lookaheadMin || 20)],
-      (cal.timeoutSec || 25) * 1000
-    );
+    events = await run(CALPEEK, range, (cal.timeoutSec || 25) * 1000);
   }
   cache = { at: Date.now(), src, events };
   return events;
@@ -126,16 +123,9 @@ function pickCurrent(events, now = Date.now(), lookaheadMs = 10 * 60e3) {
   return rankCandidates(events, now, lookaheadMs)[0] || null;
 }
 
-// The best guess for the meeting happening now, or null (helper missing,
-// feature disabled, or an empty calendar). Throws on access-denied/bad output
-// so callers can log the reason.
-async function currentEvent(config, opts) {
-  const p = await currentPick(config, opts);
-  return p ? p.event : null;
-}
-
 // { event, others } — the pick plus the runners-up the UI offers as one-tap
-// swaps — or null when there's no event now (or the feature is off).
+// swaps — or null when there's no event now, the feature is off or the helper
+// is missing. Throws on access-denied/bad output so callers can log the reason.
 async function currentPick(config, opts) {
   if (!available(config)) return null;
   if (config.calendar && config.calendar.enabled === false) return null;
@@ -165,5 +155,5 @@ function metaFromEvent(e) {
 }
 
 module.exports = {
-  available, source, fetchEvents, rankCandidates, pickCurrent, currentEvent, currentPick, lookaheadMs, metaFromEvent,
+  available, source, fetchEvents, rankCandidates, pickCurrent, currentPick, lookaheadMs, metaFromEvent,
 };

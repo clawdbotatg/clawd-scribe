@@ -1,4 +1,5 @@
-// clawd-scribe daemon — HTTP API + WebSocket + static web UI, all on localhost.
+// clawd-scribe daemon — HTTP API + WebSocket + static web UI. Serves the LAN by
+// default (config.host), with no auth.
 const http = require("http");
 const https = require("https");
 const os = require("os");
@@ -125,6 +126,7 @@ function startRecording(title, resumed = null, source = "mac") {
       if (s.watching) autoStop.farSide = true;
       broadcast({ type: "watcher", ...s });
     });
+    watcher.on("log", (m) => console.error("[meetwatch]", m));
     watcher.on("frame", (frame) => broadcast({ type: "watcherFrame", frame }));
     watcher.start();
   }
@@ -193,8 +195,20 @@ async function applyCalendarEvent(meetingId) {
   });
 }
 
+// Stops still finishing (last chunks being transcribed, meta not yet written).
+// The daemon must not exit under one: see shutdown().
+const finalizing = new Set();
+function stopRecording(autoStopped = null, opts = {}) {
+  const p = finishRecording(autoStopped, opts);
+  finalizing.add(p);
+  const done = () => finalizing.delete(p);
+  p.then(done, done);
+  return p;
+}
+
 // autoStopped: why the recording ended by itself (server/autostop.js), if it did
-async function stopRecording(autoStopped = null) {
+// diarize: false when the caller decides later (dead capture may discard it)
+async function finishRecording(autoStopped, { diarize = true } = {}) {
   if (!recorder) return null;
   const rec = recorder;
   const meeting = activeMeeting;
@@ -218,25 +232,27 @@ async function stopRecording(autoStopped = null) {
     chatWatcher = null;
     await cw.stop().catch(() => {}); // one last read while the call tab is still there
   }
-  const duration = await rec.stop();
+  await rec.stop();
   const meta = store.getMeta(meeting.id);
-  meta.endedAt = new Date().toISOString();
-  meta.durationSec = duration;
+  meta.endedAt = new Date(rec.endTime).toISOString();
+  meta.durationSec = Math.round((rec.endTime - rec.startTime) / 1000);
   meta.status = "done";
   if (autoStopped) meta.autoStopped = autoStopped;
   store.saveMeta(meta);
   broadcast({ type: "meetingDone", meeting: meta });
-  const willDiarize = config.diarization.auto && config.keepAudio && modelsAvailable(config);
-  if (config.diarization.auto && config.keepAudio) {
-    if (willDiarize) {
-      runDiarize(meta.id).catch((e) => console.error("[diarize]", e.message));
-    } else {
-      console.error("[diarize] skipped — models not found at configured paths (see data/config.json)");
-    }
-  }
+  if (diarize) autoDiarize(meta.id);
   // No title work after stop: the calendar titled it at start (if it was
   // untitled), and nothing generates or overwrites titles (server/titles.js).
   return meta;
+}
+
+function autoDiarize(id) {
+  if (!config.diarization.auto || !config.keepAudio) return;
+  if (modelsAvailable(config)) {
+    runDiarize(id).catch((e) => console.error("[diarize]", e.message));
+  } else {
+    console.error("[diarize] skipped — models not found at configured paths (see data/config.json)");
+  }
 }
 
 // --- capture watchdog: dead audio → relaunch the whole daemon ---
@@ -321,9 +337,10 @@ async function handleCaptureDead(meeting) {
   } catch {}
   const title = carried.title;
   const noDisplay = !!(recorder && recorder.noDisplay);
-  await stopRecording();
-  discardIfEmpty(meeting.id);
+  await stopRecording(null, { diarize: false });
+  const discarded = discardIfEmpty(meeting.id);
   if (attempts >= MAX_CAPTURE_RESTARTS) {
+    if (!discarded) autoDiarize(meeting.id);
     try { fs.unlinkSync(RESUME_PATH); } catch {}
     if (noDisplay) {
       // not a permission problem — say so, and don't send anyone to Settings
@@ -452,21 +469,25 @@ function readRaw(req, limit = 2e6) {
   });
 }
 
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    let data = "";
-    req.on("data", (d) => {
-      data += d;
-      if (data.length > 5e6) reject(new Error("body too large"));
-    });
-    req.on("end", () => {
-      try {
-        resolve(data ? JSON.parse(data) : {});
-      } catch (e) {
-        reject(e);
-      }
-    });
-  });
+// Decoded whole, not chunk by chunk: a chunk can end inside an accented letter
+// or an emoji.
+async function readBody(req) {
+  const data = (await readRaw(req, 5e6)).toString("utf8");
+  return data ? JSON.parse(data) : {};
+}
+
+// Any website open in a browser on this Mac can reach localhost. Browsers say
+// which site is asking (Origin): only our own pages may read the live feed or
+// change anything. Clients that aren't browsers (curl, MCP, the iPhone app)
+// send no Origin and are unaffected.
+function ownOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false; // "null": a sandboxed frame or a file
+  }
 }
 
 const MIME = {
@@ -494,11 +515,13 @@ async function handle(req, res) {
   const parts = url.pathname.split("/").filter(Boolean);
 
   try {
+    if (!["GET", "HEAD"].includes(req.method) && !ownOrigin(req)) {
+      return json(res, 403, { error: "request from another website refused" });
+    }
     // /mcp — MCP over Streamable HTTP (stateless): each POST carries JSON-RPC,
     // answered as plain JSON. Lets any local MCP client connect by URL
     // (`claude mcp add --transport http clawd-scribe http://localhost:3123/mcp`)
-    // instead of spawning mcp/server.js over stdio. Localhost-only like the
-    // rest of the daemon.
+    // instead of spawning mcp/server.js over stdio.
     if (parts[0] === "mcp" && !parts[1]) {
       if (req.method === "POST") {
         const body = await readBody(req);
@@ -725,12 +748,12 @@ async function handle(req, res) {
           broadcast({ type: "speakersUpdated", meetingId: id, speakers: meta.speakers });
           return json(res, 200, meta);
         }
-        // POST /api/meetings/:id/transcript/delete  { t, speaker, text }
+        // POST /api/meetings/:id/transcript/delete  { t, who, speaker, text }
         // Remove one transcript line (the ✕). Works while recording too.
         if (req.method === "POST" && parts[3] === "transcript" && parts[4] === "delete") {
           const body = await readBody(req);
           if (typeof body.text !== "string" || typeof body.t !== "number") throw new Error("need t and text");
-          const r = store.deleteSegment(id, { t: body.t, text: body.text, speaker: body.speaker });
+          const r = store.deleteSegment(id, { t: body.t, who: body.who, text: body.text, speaker: body.speaker });
           if (!r) return json(res, 404, { error: "that line is already gone" });
           broadcast({ type: "transcriptEdited", meetingId: id });
           return json(res, 200, r);
@@ -757,7 +780,7 @@ async function handle(req, res) {
     // static UI
     const file = url.pathname === "/" ? "index.html" : url.pathname === "/phone" ? "phone.html" : url.pathname.slice(1);
     const resolved = path.normalize(path.join(WEB_DIR, file));
-    if (!resolved.startsWith(WEB_DIR)) {
+    if (!resolved.startsWith(WEB_DIR + path.sep)) {
       res.writeHead(403);
       return res.end();
     }
@@ -779,7 +802,7 @@ if (config.https.enabled && config.host !== "127.0.0.1") {
 }
 
 function attachWs(srv) {
-  const wss = new WebSocketServer({ server: srv, path: "/ws" });
+  const wss = new WebSocketServer({ server: srv, path: "/ws", verifyClient: ({ req }) => ownOrigin(req) });
   wss.on("connection", (sock) => {
     sock.send(
       JSON.stringify({
@@ -800,10 +823,18 @@ if (httpsServer) {
   wssList[1].on("error", (e) => console.error("[https] phone recorder off:", e.message));
 }
 
-process.on("SIGINT", async () => {
-  if (recorder) await stopRecording();
+// Ctrl-C, a plain `kill`, or logout: finish the recording (and any stop still
+// transcribing its tail) before exiting. A second signal exits at once.
+let shuttingDown = false;
+async function shutdown() {
+  if (shuttingDown) process.exit(0);
+  shuttingDown = true;
+  if (recorder) stopRecording(null, { diarize: false }); // we won't be here to save its result
+  await Promise.allSettled([...finalizing]);
   process.exit(0);
-});
+}
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
 
 store.ensureDirs();
 function lanAddresses() {
@@ -827,6 +858,8 @@ server.listen(config.port, config.host, () => {
   if (sttInstalled(config)) console.log(`speech model: ${config.stt.model} (whisper is the fallback)`);
   console.log(`whisper model: ${config.whisperModel}`);
   console.log(`llm: ${config.llm.model} @ ${config.llm.url}`);
+  // we own the port, so nothing else is recording: close what a crash left open
+  for (const id of store.closeInterrupted()) console.error(`[store] ${id} was cut off mid-recording — closed it`);
   resumeAfterRestart();
 
   // Boot self-test: the 2026-08-17 incident started with a reboot that wedged

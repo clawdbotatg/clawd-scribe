@@ -56,7 +56,7 @@ const TOOLS = [
     name: "search_meetings",
     description:
       "Full-text search across every recorded meeting/call — titles, speaker names, your notes, " +
-      "generated summaries, and the word-for-word transcripts. Case-insensitive; matches the exact " +
+      "generated summaries, the call's text chat, and the word-for-word transcripts. Case-insensitive; matches the exact " +
       "phrase or, failing that, meetings containing ALL the words anywhere. Returns matching meetings " +
       "with a snippet and, for transcript hits, the matching lines with timestamps. Use this first " +
       "when looking for 'that call where we discussed X' or calls with a person.",
@@ -82,8 +82,8 @@ const TOOLS = [
   {
     name: "get_meeting",
     description:
-      "Load one meeting by id: metadata, participants, your raw notes, and the generated summary " +
-      "notes. Does NOT include the word-for-word transcript — call get_transcript for that.",
+      "Load one meeting by id: metadata, participants, your raw notes, the call's text chat, and the " +
+      "generated summary notes. Does NOT include the word-for-word transcript — call get_transcript for that.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string", description: "meeting id from list/search" } },

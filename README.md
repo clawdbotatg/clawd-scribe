@@ -33,6 +33,9 @@ clawd-scribe records your Google Meet / Zoom / whatever calls **without a bot jo
 ## Setup
 
 ```bash
+# 0. get it
+git clone https://github.com/clawdbotatg/clawd-scribe && cd clawd-scribe
+
 # 1. transcription engine
 brew install whisper-cpp
 
@@ -60,7 +63,7 @@ tar xjf sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 && rm sherpa-onnx-pyannote
 curl -sL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_small.onnx
 cd ../..
 
-# 5. build + run clawd-scribe
+# 5. build + run clawd-scribe (steps 2b, 4 and 5 run from the checkout)
 npm install
 npm run build:native
 npm start
@@ -78,29 +81,12 @@ to read meetings (there's no auth, so anyone on the network can too; set
 macOS ties the Screen Recording / Microphone grants to **whatever launched the
 daemon**. Launch from a terminal and the grants attach to that terminal app;
 launch `node` a different way later and macOS asks again (or silently records
-nothing). The fix is a tiny .app bundle that always launches it the same way:
+nothing). The fix is a tiny .app bundle that always launches it the same way.
+Build it from `app/` (the launcher points at this checkout) and install it:
 
 ```bash
-mkdir -p "/Applications/Clawd Scribe.app/Contents/MacOS"
-cat > "/Applications/Clawd Scribe.app/Contents/MacOS/Clawd Scribe" <<'EOF'
-#!/bin/bash
-# Start the daemon if needed, then open the UI.
-PROJECT="$HOME/clawd-scribe"          # <- your checkout
-NODE="$(command -v node || echo /opt/homebrew/bin/node)"
-PORT=3123
-LOG="$HOME/Library/Logs/clawd-scribe.log"
-mkdir -p "$(dirname "$LOG")"
-if ! curl -s -o /dev/null "http://localhost:$PORT"; then
-  cd "$PROJECT" || exit 1
-  nohup "$NODE" server/index.js >> "$LOG" 2>&1 &
-  for i in $(seq 1 30); do
-    curl -s -o /dev/null "http://localhost:$PORT" && break; sleep 0.5
-  done
-fi
-[ "$1" = "--no-ui" ] && exit 0        # the supervisor's restarts: no browser
-open "http://localhost:$PORT"
-EOF
-chmod +x "/Applications/Clawd Scribe.app/Contents/MacOS/Clawd Scribe"
+tools/build-app.sh          # ad-hoc signed; --sign <identity> to use your own
+ditto -x -k build/Clawd-Scribe.zip /Applications
 ```
 
 Then run `tools/install-supervisor.sh` once. It installs a launchd agent that
@@ -118,7 +104,7 @@ and they stick across restarts. (Restarting after a code update = quit the
 ## Usage
 
 1. Hit **Record** when your meeting starts. Within a second the title becomes the calendar event you're in (see **Calendar** below). When meetings overlap, the others show as **also on now** buttons under the title: one tap swaps. Type a title and it's yours: nothing ever overwrites it.
-2. The live transcript appears within ~15 seconds, labeled **Me** (your mic) or **Them** (system audio). Hover a line and hit its **✕** to delete it (small talk at the start, goodbyes at the end); the toast offers **Undo**. Deleted lines are gone from the notes, search and MCP too.
+2. The live transcript appears within ~15 seconds, labeled **Me** (your mic) or **Them** (system audio). A recording nobody stops ends by itself once the far side has been quiet for a while (`autoStop` in the config; 3 hours at most). Hover a line and hit its **✕** to delete it (small talk at the start, goodbyes at the end); the toast offers **Undo**. Deleted lines are gone from the notes, search and MCP too.
 3. Type rough notes in **My notes** during the call — just fragments of what mattered.
 4. Hit **Stop**. Speaker identification runs automatically; remote voices become **Speaker 1/2/3** chips — click a chip to type the person's real name.
 5. Hit **✨ Generate**. The LLM merges your notes with the speaker-labeled transcript into structured notes (summary, key points, decisions, action items with owners).
@@ -157,7 +143,7 @@ clone once signed the real browser out, so opt-in only); `eventkit`, macOS
 Calendar via `native/calpeek` (opt-in). `"calendar": { "enabled": false }`
 turns it all off. `node tools/bridge-peek.mjs` shows what the scribe sees.
 
-**The vision watcher.** While recording, a second native helper looks for a window whose title matches a meeting app (`meet`, `zoom`, `teams`, `webex` — configurable), captures one frame per second, OCRs it with Apple's on-device Vision framework, and finds the active-speaker border (Meet's blue / Zoom's green tile outline) by color clustering. That produces "Tom Chen's tile was highlighted from 4:10–4:25". After the meeting, voice cluster turns are matched against that timeline — consistent overlap means Speaker 2 *is* Tom Chen, and the chip is named automatically (your manual renames always win; ambiguous overlaps are left alone). Caveats: keep the meeting tab as the **active tab** of its browser window (its title is how the window is found — naturally true when you're in the call), and a 👁 badge in the sidebar shows which window is being watched. If the UI of Meet/Zoom changes their highlight colors, tweak `watcher.colors` in config. Everything is pixels-in, JSON-out on your machine — frames are never saved or uploaded.
+**The vision watcher.** While recording, a second native helper looks for a window whose title matches a meeting app (`meet`, `zoom`, `teams`, `webex` — configurable), captures one frame per second, OCRs it with Apple's on-device Vision framework, and finds the active-speaker border (Meet's blue / Zoom's green tile outline) by color clustering. That produces "Tom Chen's tile was highlighted from 4:10–4:25". After the meeting, voice cluster turns are matched against that timeline — consistent overlap means Speaker 2 *is* Tom Chen, and the chip is named automatically (your manual renames always win; ambiguous overlaps are left alone). Caveats: keep the meeting tab as the **active tab** of its browser window (its title is how the window is found — naturally true when you're in the call), and a 👁 badge in the sidebar shows which window is being watched. If the UI of Meet/Zoom changes their highlight colors, tweak `watcher.colors` in config. Everything stays on your machine. The only pictures saved are the meeting snapshots and small face crops for the speaker chips, in the meeting's folder.
 
 **Record from your phone (in-person meetings).** Open the 📱 link at the bottom of the sidebar on your phone — `https://<mac-lan-ip>:3124/phone`, same wifi. The first time, Safari warns about the certificate (it's self-signed, made on your Mac); tap *Show Details → visit this website*. Tap **Record**, put the phone on the table, keep the screen on. The phone only streams audio; the Mac transcribes, identifies speakers and writes the notes as usual. Everyone in the room is one audio channel, so you show up as a Speaker too — name the chips after. Calls running *on* the phone can't be recorded (iOS blocks it). Locking the screen pauses the mic; the gap is kept as silence.
 
@@ -218,8 +204,27 @@ Edit `data/config.json` (created on first run):
   "watcher": {
     "enabled": true,      // watch the meeting window during recording
     "patterns": ["meet", "zoom", "teams", "webex"],
-    "colors": [[26,115,232],[66,133,244],[35,217,89]],  // highlight border colors
+    "colors": [[26,115,232],[66,133,244],[168,199,250],[35,217,89]],  // highlight border colors
     "tolerance": 90
+  },
+  "chat": {
+    "enabled": true,      // save the Meet / Jitsi / Zoom (web) chat, read from your Chrome tab
+    "jitsiHosts": [],     // self-hosted Jitsi hostnames
+    "pollSec": 5
+  },
+  "autoStop": {           // minutes; 0 = that rule off
+    "quietMin": 10,       // far side quiet this long
+    "overQuietMin": 3,    // the shorter wait once the call runs late:
+    "overMin": 15,        //   this long past the calendar event's end, or
+    "longMin": 60,        //   with no event, this long into the recording
+    "maxMin": 180         // no matter what
+  },
+  "alerts": {
+    "enabled": true,      // on-screen alarm when audio capture is dead
+    "dialog": true,       // a dialog too, not just a notification
+    "cooldownMin": 10,
+    "preflight": true,    // test capture when the daemon starts
+    "command": null       // shell command to run on an alarm ($SCRIBE_ALERT_REASON)
   }
 }
 ```
@@ -279,18 +284,19 @@ different data folder with `SCRIBE_DATA=/path/to/data`.
 - `native/AudioCapture.swift` — captures system audio + mic with ScreenCaptureKit as **separate channels** of 16 kHz stereo PCM on stdout (L = you, R = everyone else). Chunks are cut at the quietest moment so words don't get split.
 - `server/` — zero-framework Node daemon: REST + WebSocket + static UI. Both channels transcribed independently (serial whisper queue), envelope-correlation echo gate, diarization in a worker child process, streaming Ollama summaries.
 - `web/` — vanilla JS single page, no build step.
-- `data/meetings/<id>/` — `meta.json` (incl. speaker names), `transcript.json` (per-segment `who`/`speaker`), `notes.md`, `summary.md`, `audio.wav` (stereo).
+- `data/meetings/<id>/` — `meta.json` (incl. speaker names), `transcript.json` (per-segment `who`/`speaker`), `notes.md`, `summary.md`, `audio.wav` (stereo), `chat.json` (the call's chat), `vision.json` + `faces/` + `shots/` (from the meeting window), `turns.json` (speaker ID).
+- `npm test` runs the tests (no audio, browser or model needed).
 
 ## Privacy & security
 
 The design goal is **CROPS** — censorship-resistant, open source, private, secure:
 
-- **No cloud, no accounts, no telemetry.** The only network call at runtime is to your own Ollama at `localhost:11434`. The daemon serves your local network by default (`"host": "0.0.0.0"`) so other machines can read meetings — set `"host": "127.0.0.1"` to bind loopback only. It is never reachable from the internet unless you port-forward it yourself.
+- **No cloud, no accounts, no telemetry.** At runtime it talks to your own Ollama at `localhost:11434` and, for the calendar and meeting chat, to the clawd-browser bridge on this Mac, which reads pages your Chrome already has open or opens your own Google Calendar. The daemon serves your local network by default (`"host": "0.0.0.0"`) so other machines can read meetings — set `"host": "127.0.0.1"` to bind loopback only. It is never reachable from the internet unless you port-forward it yourself.
 - **Open source stack.** whisper.cpp (MIT), sherpa-onnx (Apache-2.0), Ollama (MIT), open-weight models (Whisper, pyannote, TitaNet, Qwen). The two closed-source pieces are Apple frameworks that run entirely on-device: ScreenCaptureKit (audio capture) and Vision (OCR).
 - **Your data is plain files.** Everything lives in `data/` — grep it, back it up, encrypt it, delete it. Nothing is hidden in a database or synced anywhere.
-- **Easy to audit.** ~2,400 lines total, two npm dependencies (`ws`, `sherpa-onnx-node`), no framework, no build step for the UI.
+- **Easy to audit.** ~8,000 lines plus the iPhone app, three npm dependencies (`ws`, `sherpa-onnx-node`, and `playwright-core` for the legacy calendar source only), no framework, no build step for the UI.
 
-External touchpoints are setup-time only: Homebrew, npm, and model downloads from Hugging Face / GitHub releases. After setup, clawd-scribe works fully offline.
+External touchpoints are setup-time only: Homebrew, npm, and model downloads from Hugging Face / GitHub releases. After setup, recording, transcripts and notes work fully offline.
 
 Known soft spots (PRs welcome): the API has no auth token (anyone on your LAN can read meetings under the default `host` — bind `127.0.0.1` on networks you don't trust), meetings are not encrypted at rest (use FileVault), and it's macOS-only.
 

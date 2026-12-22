@@ -157,7 +157,6 @@ button.record:hover { filter: brightness(1.1); }
   background: none; border: none; color: var(--text);
   flex: 1; min-width: 0; outline: none;
 }
-#nameBtn { font-size: 12px; padding: 4px 12px; white-space: nowrap; }
 #meetingMeta { font-size: 12px; color: var(--dim); margin-top: 2px; }
 
 #columns {
@@ -263,7 +262,7 @@ button.record:hover { filter: brightness(1.1); }
 }
 #notes:focus { border-color: var(--dim); }
 
-/* the call's chat, read from the Meet tab — read-only */
+/* the call's chat, read from the call's tab — read-only */
 #chat {
   max-height: 260px; overflow-y: auto;
   background: var(--bg2); border: 1px solid var(--line); border-radius: 8px;

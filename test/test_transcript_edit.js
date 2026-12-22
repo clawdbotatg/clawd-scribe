@@ -41,6 +41,17 @@ assert.ok(store.deleteSegment(m.id, { t: 48, speaker: 2, text: "numbered" }));
 assert.ok(store.deleteSegment(m.id, { t: 60, text: "no speaker" }));
 console.log("ok: numeric speakers and speakerless segments");
 
+// what the recorder really writes: `who`, no speaker yet, and both sides can
+// say the same word in the same second
+store.appendTranscript(m.id, { t: 72, who: "me", text: "Yeah." });
+store.appendTranscript(m.id, { t: 72, who: "them", text: "Yeah." });
+r = store.deleteSegment(m.id, { t: 72, who: "them", text: "Yeah." });
+assert.strictEqual(r.segment.who, "them");
+assert.strictEqual(store.getTranscript(m.id).at(-1).who, "me");
+store.restoreSegment(m.id, r.index, r.segment);
+assert.deepStrictEqual(store.getTranscript(m.id).slice(-2).map((s) => s.who), ["me", "them"]);
+console.log("ok: the same word from both sides: only the chosen side goes, and undo brings it back");
+
 r = store.restoreSegment(m.id, 999, { t: 99, text: "end" });
 assert.strictEqual(store.getTranscript(m.id).at(-1).text, "end");
 console.log("ok: restore index is clamped");

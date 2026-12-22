@@ -60,6 +60,18 @@ function sameLines(a, b) {
   return a.length === b.length && a.every((s, i) => s.t === b[i].t && s.text === b[i].text);
 }
 
+// What the phone sent last time, so a resend only carries over what changed ON
+// THE PHONE: a title, notes, summary or transcript line edited on the Mac since
+// then stays. Meetings imported before this file existed: the phone wins once.
+const SENT = "phone.json";
+function lastSent(store, id) {
+  try {
+    return JSON.parse(store.readText(id, SENT) || "{}");
+  } catch {
+    return {};
+  }
+}
+
 function importText(store, phoneId, body) {
   const id = macId(phoneId);
   store.ensureDirs();
@@ -69,10 +81,13 @@ function importText(store, phoneId, body) {
     existing = store.getMeta(id);
     if (existing.source !== "iphone") throw new Error("that id is a Mac recording");
   }
+  const sent = existing ? lastSent(store, id) : {};
   const meta = toMeta(id, body.meta, existing);
+  const title = meta.title;
+  if (title === sent.title) meta.title = existing.title;
   fs.mkdirSync(dir, { recursive: true });
   const segs = toTranscript(body.transcript);
-  const old = existing ? store.getTranscript(id) : [];
+  const old = existing ? sent.transcript || store.getTranscript(id) : [];
   const changed = !existing || !sameLines(old, segs);
   if (changed) {
     delete meta.diarizedAt;
@@ -80,8 +95,10 @@ function importText(store, phoneId, body) {
     fs.writeFileSync(path.join(dir, "transcript.json"), JSON.stringify(segs, null, 1));
   }
   store.saveMeta(meta);
-  if (typeof body.notes === "string") store.writeText(id, "notes.md", body.notes);
-  if (typeof body.summary === "string" && body.summary.trim()) store.writeText(id, "summary.md", body.summary);
+  const { notes, summary } = body;
+  if (typeof notes === "string" && notes !== sent.notes) store.writeText(id, "notes.md", notes);
+  if (typeof summary === "string" && summary.trim() && summary !== sent.summary) store.writeText(id, "summary.md", summary);
+  store.writeText(id, SENT, JSON.stringify({ title, notes, summary, transcript: segs }, null, 1));
   return { id, meta, changed, hasAudio: fs.existsSync(path.join(dir, "audio.wav")) };
 }
 

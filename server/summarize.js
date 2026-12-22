@@ -134,7 +134,8 @@ async function generateNotes({ transcript, userNotes, title, speakers = {}, cale
   const transcriptText = transcript
     .map((s) => {
       const label = speakerLabel(s, speakers);
-      return `[${Math.floor(s.t / 60)}:${String(s.t % 60).padStart(2, "0")}]${label ? " " + label + ":" : ""} ${s.text}`;
+      const t = Math.floor(s.t); // iPhone meetings carry fractions
+      return `[${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}]${label ? " " + label + ":" : ""} ${s.text}`;
     })
     .join("\n");
 
@@ -159,12 +160,12 @@ async function generateNotes({ transcript, userNotes, title, speakers = {}, cale
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let pending = "";
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      pending += decoder.decode(value, { stream: true });
+    for (let done = false; !done; ) {
+      const r = await reader.read();
+      done = r.done;
+      pending += done ? decoder.decode() : decoder.decode(r.value, { stream: true });
       const lines = pending.split("\n");
-      pending = lines.pop();
+      pending = done ? "" : lines.pop(); // at the end, a line with no newline still counts
       for (const line of lines) {
         const tok = tokenFromLine(line);
         if (tok) {

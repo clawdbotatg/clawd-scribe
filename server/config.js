@@ -170,11 +170,13 @@ function migrate(cfg) {
 
 function load() {
   let cfg = {};
+  let broken = false;
   if (fs.existsSync(CONFIG_PATH)) {
     try {
       cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
     } catch (e) {
-      console.error("config.json is invalid, using defaults:", e.message);
+      broken = true;
+      console.error("config.json is invalid, using defaults until it's fixed:", e.message);
     }
   }
   migrate(cfg);
@@ -198,12 +200,15 @@ function load() {
   merged.stt = { ...DEFAULTS.stt, ...(cfg.stt || {}) };
   if (!merged.whisperModel) merged.whisperModel = findWhisperModel();
   if (!merged.whisperBin) merged.whisperBin = resolveWhisperBin();
-  // Persist so the user has a file to edit.
-  fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(merged, null, 2));
-  // PORT env overrides for this run only — applied after persisting so a
-  // temporary override never gets baked into config.json.
-  // filled in after persisting, so installing the engine later just works
+  // Persist so the user has a file to edit — but never over one that failed to
+  // parse: a missing comma must not cost them their settings.
+  if (!broken) {
+    fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify(merged, null, 2));
+  }
+  // Everything below is for this run only, never saved: the speech engine is
+  // looked up at every start (so installing it later just works), and PORT /
+  // HOST are temporary overrides.
   const found = findStt();
   merged.stt = { bin: merged.stt.bin || found.bin, model: merged.stt.model || found.model };
   if (process.env.PORT) merged.port = Number(process.env.PORT);

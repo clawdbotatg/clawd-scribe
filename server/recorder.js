@@ -140,6 +140,7 @@ class Recorder extends EventEmitter {
     this.awake = null; // caffeinate holding the display on while we record
     this.noDisplay = false; // last helper failure was "no display", not a permission
     this.startTime = Date.now();
+    this.endTime = null; // set by stop()
     this.wavStream = null;
     this.wavBytes = 0;
     this.levelAcc = { sum: 0, n: 0 };
@@ -249,13 +250,13 @@ class Recorder extends EventEmitter {
       // failure — reset the streak so mid-meeting respawns get fresh retries.
       if (this.pcmBytes > bytesAtSpawn) this.spawnFails = 0;
       this.spawnFails++;
+      clearTimeout(this.watchdog); // before "dead": it must not fire a second one
       if (this.spawnFails > MAX_SPAWN_FAILS) return this.emit("dead");
       const delay = Math.min(1000 * 2 ** (this.spawnFails - 1), 15000);
       this.emit("helperLog", {
         event: "retry",
         detail: `audiocap exited (code ${code}) — respawning in ${delay / 1000}s (${this.spawnFails}/${MAX_SPAWN_FAILS})`,
       });
-      clearTimeout(this.watchdog);
       this.retryTimer = setTimeout(() => {
         if (this.stopped) return;
         this.spawnHelper();
@@ -396,6 +397,8 @@ class Recorder extends EventEmitter {
 
   async stop() {
     this.stopped = true;
+    // now, not when the transcription queue drains — that can take minutes
+    this.endTime = Date.now();
     clearTimeout(this.watchdog);
     clearInterval(this.watchdog);
     clearTimeout(this.retryTimer);
@@ -415,7 +418,6 @@ class Recorder extends EventEmitter {
     // daemon killed while waiting on it must not leave a WAV with an empty header.
     await this.finalizeWav();
     await this.queue;
-    return Math.round((Date.now() - this.startTime) / 1000);
   }
 
   finalizeWav() {

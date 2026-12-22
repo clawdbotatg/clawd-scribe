@@ -72,6 +72,7 @@ function resample(input, fromRate) {
 
 let levelAcc = 0, levelN = 0;
 function onFrames(f32) {
+  if (!st.ctx) return; // a last frame can arrive just after Stop
   const samples = resample(f32, st.ctx.sampleRate);
   const pcm = new Int16Array(samples.length);
   for (let i = 0; i < samples.length; i++) {
@@ -160,7 +161,9 @@ async function wake() {
 }
 
 // --- record / stop ---
-$("recordBtn").onclick = async () => {
+const RECORD_LABEL = $("recordBtn").textContent;
+$("recordBtn").onclick = startNew;
+async function startNew() {
   $("recordBtn").disabled = true;
   say("");
   try {
@@ -181,7 +184,7 @@ $("recordBtn").onclick = async () => {
   }
   await wake();
   showLive();
-};
+}
 
 $("stopBtn").onclick = async () => {
   $("stopBtn").disabled = true;
@@ -209,6 +212,9 @@ function finishLocal(text, ok) {
   $("live").classList.add("hidden");
   $("idle").classList.remove("hidden");
   $("recordBtn").disabled = false;
+  // after a resumed recording: the button starts a new one again
+  $("recordBtn").textContent = RECORD_LABEL;
+  $("recordBtn").onclick = startNew;
   $("stopBtn").disabled = false;
   $("after").classList.remove("hidden");
   say(text, ok);

@@ -119,7 +119,9 @@ class Watcher extends EventEmitter {
     this.nameForms = new Map(); // canonical key -> Map(display form -> count)
     this.samples = []; // {t (sec rel), name (canonical key)}
     this.faces = new Map(); // canonical key -> {votes, area, jpg (Buffer)}
-    this.windowTitle = null;
+    this.windowTitle = null; // last meeting window seen; kept after it goes away
+    this.windowApp = null;
+    this.watching = false; // is it showing right now
     this.lineBuf = "";
     // debug instrumentation: per-frame counters + a short ring buffer of
     // compact frame summaries, surfaced by snapshot() and the "frame" event
@@ -143,8 +145,9 @@ class Watcher extends EventEmitter {
     this.helper = spawn(Watcher.binPath(), [JSON.stringify(this.config.watcher)], {
       stdio: ["ignore", "pipe", "pipe"],
     });
+    this.helper.stdout.setEncoding("utf8"); // a name can straddle two reads
     this.helper.stdout.on("data", (d) => {
-      this.lineBuf += d.toString();
+      this.lineBuf += d;
       const lines = this.lineBuf.split("\n");
       this.lineBuf = lines.pop();
       for (const line of lines) {
@@ -155,16 +158,28 @@ class Watcher extends EventEmitter {
       }
     });
     this.helper.stderr.on("data", () => {});
-    this.helper.on("error", (e) => this.emit("status", { watching: false, error: e.message }));
+    this.helper.on("error", (e) => this.lost(`helper failed: ${e.message}`));
+    this.helper.on("exit", (code, sig) => {
+      if (this.helper) this.lost(`helper died (${sig || "code " + code}) — no more names this recording`);
+    });
+  }
+
+  lost(why) {
+    this.watching = false;
+    if (why) this.emit("log", why);
+    this.emit("status", { watching: false });
   }
 
   onEvent(msg) {
     if (msg.event === "watching") {
       this.windowTitle = msg.title;
       this.windowApp = msg.app || null;
+      this.watching = true;
       this.emit("status", { watching: true, title: msg.title, app: msg.app });
     } else if (msg.event === "lost") {
-      this.emit("status", { watching: false });
+      this.lost();
+    } else if (msg.event === "error") {
+      this.emit("log", msg.detail);
     } else if (msg.event === "frame") {
       this.onFrame(msg);
     }
@@ -395,9 +410,9 @@ class Watcher extends EventEmitter {
       });
     return {
       active: true,
-      watching: !!this.windowTitle,
+      watching: this.watching,
       windowTitle: this.windowTitle,
-      windowApp: this.windowApp || null,
+      windowApp: this.windowApp,
       startTime: this.startTime,
       stats: this.stats,
       sampleCount: this.samples.length,
@@ -425,8 +440,9 @@ class Watcher extends EventEmitter {
 
   async stop() {
     if (this.helper) {
-      this.helper.kill("SIGTERM");
-      this.helper = null;
+      const helper = this.helper;
+      this.helper = null; // first: its exit is expected now
+      helper.kill("SIGTERM");
     }
     this.dedupe();
     // a real participant's tile is on screen for a sustained stretch; OCR
@@ -485,7 +501,7 @@ class Watcher extends EventEmitter {
     }
     const vision = {
       windowTitle: this.windowTitle,
-      windowApp: this.windowApp || null,
+      windowApp: this.windowApp,
       roster,
       shots,
       speaking: this.buildTimeline().map((iv) => ({ ...iv, name: this.displayForm(iv.name) })),

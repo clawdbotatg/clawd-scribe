@@ -3,7 +3,6 @@
 // the visual speaking timeline, and a pipeline event log.
 const $ = (id) => document.getElementById(id);
 
-let snap = null; // last /api/watcher/debug snapshot (or vision.json fallback)
 let lastFrame = null; // last watcherFrame over WS
 let lastFrameWall = 0;
 let frameImg = null; // latest /api/watcher/frame.jpg, drawn under the overlays
@@ -263,7 +262,6 @@ async function poll() {
     return;
   }
   shownFallback = false;
-  snap = s;
   setChip($("chipSource"), s.watching ? "● watching" : "searching for meeting window…", s.watching ? "ok" : "bad");
   if (s.windowTitle) setChip($("chipWindow"), `${s.windowApp ? s.windowApp + " — " : ""}${s.windowTitle}`);
   setChip(
@@ -285,7 +283,7 @@ async function poll() {
 
 // --- websocket: live frames + pipeline events ---
 function connect() {
-  const ws = new WebSocket(`ws://${location.host}/ws`);
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.type === "watcherFrame") {

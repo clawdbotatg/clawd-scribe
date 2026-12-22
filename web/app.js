@@ -7,7 +7,6 @@ let state = {
   recording: false,
   recordingMeetingId: null,
   recStart: null,
-  generatingFor: null,
   streamBuf: "",
   search: "",        // current search query ("" = show full list)
   searchResults: [], // results from /api/search when search is active
@@ -15,7 +14,7 @@ let state = {
 
 // --- tiny markdown renderer (headers, bullets, bold/italic/code, checkboxes) ---
 function esc(s) {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 function inline(s) {
   return esc(s)
@@ -51,6 +50,7 @@ function renderMd(md) {
 }
 
 function fmtTime(sec) {
+  sec = Math.floor(sec); // meetings from the iPhone app carry fractions
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 }
 function fmtDate(iso) {
@@ -118,6 +118,7 @@ function renderMeetingList() {
       e.stopPropagation();
       if (!confirm(`Delete "${m.title}"?`)) return;
       await api("DELETE", "meetings/" + m.id);
+      if (notesPending && notesPending.id === m.id) notesPending = null; // nowhere left to save them
       if (state.current && state.current.meta.id === m.id) showEmpty();
       if (searching) await runSearch(state.search);
       await refreshMeetings();
@@ -189,11 +190,11 @@ function renderTranscript({ keepScroll = false } = {}) {
 }
 
 // The ✕ on a transcript line: gone at once, with an Undo in the toast.
-// The server finds the line by content (t + speaker + text), so lines
+// The server finds the line by content (t + who + speaker + text), so lines
 // arriving mid-recording can't make it delete the wrong one.
 async function deleteSegment(seg) {
   const meetingId = state.current.meta.id;
-  const key = { t: seg.t, speaker: seg.speaker, text: seg.text };
+  const key = { t: seg.t, who: seg.who, speaker: seg.speaker, text: seg.text };
   state.current.transcript = state.current.transcript.filter((s) => s !== seg);
   renderTranscript({ keepScroll: true });
   renderSpeakers();
@@ -247,7 +248,7 @@ function renderSpeakers() {
     if (key === "them") continue; // unclustered remote audio gets no chip
     const chip = document.createElement("div");
     chip.className = "speaker-chip";
-    const face = key === "them" ? null : rosterFace(speakerName(key));
+    const face = rosterFace(speakerName(key));
     chip.innerHTML = face
       ? `<img class="face" src="${face}" alt="" />`
       : `<span class="dot" style="background:${speakerColor(key)}"></span>`;
@@ -465,7 +466,9 @@ function renderCalInfo() {
   if (!cal) return;
   const who = (a) => a.name || a.email || "?";
   const att = (cal.attendees || []).filter((a) => !a.me);
-  let html = `🗓 <b>${esc(cal.title)}</b> · ${fmtClock(cal.startsAt)}–${fmtClock(cal.endsAt)}`;
+  let html = `🗓 <b>${esc(cal.title)}</b>`;
+  // a meeting from the iPhone app has the invite but not its times
+  if (cal.startsAt && cal.endsAt) html += ` · ${fmtClock(cal.startsAt)}–${fmtClock(cal.endsAt)}`;
   if (att.length) {
     html += ` · invited: ` + att.map((a) =>
       `<span class="cal-att${a.status === "declined" ? " declined" : ""}" title="${esc(a.email || "")}${a.status ? " · " + a.status : ""}">${esc(who(a))}</span>`
@@ -519,15 +522,22 @@ function showEmpty() {
 }
 
 async function openMeeting(id) {
-  state.current = await api("GET", "meetings/" + id);
+  // Also called to refresh the meeting already on screen (recording stopped,
+  // speakers identified): what's being typed there stays put.
+  const refresh = !!state.current && state.current.meta.id === id;
+  if (!refresh) await saveNotesNow();
+  const m = await api("GET", "meetings/" + id);
+  const typingNotes = refresh && (notesPending || document.activeElement === $("notes"));
+  const typingTitle = refresh && document.activeElement === $("title");
+  state.current = m;
   state.streamBuf = "";
   $("empty").classList.add("hidden");
   $("meeting").classList.remove("hidden");
-  $("title").value = state.current.meta.title;
+  if (!typingTitle) $("title").value = state.current.meta.title;
   const meta = state.current.meta;
   $("meetingMeta").textContent =
     fmtDate(meta.startedAt) + (meta.durationSec ? " · " + fmtTime(meta.durationSec) : "");
-  $("notes").value = state.current.notes;
+  if (!typingNotes) $("notes").value = state.current.notes;
   $("liveBadge").classList.toggle("hidden", meta.id !== state.recordingMeetingId);
   renderTranscript();
   renderSpeakers();
@@ -642,7 +652,7 @@ async function copyText(text) {
 
 $("copyBtn").onclick = async () => {
   if (!state.current) return;
-  const m = state.current;
+  const m = { ...state.current, notes: $("notes").value }; // as typed, saved or not
   const lines = [`# ${m.meta.title}`, fmtDate(m.meta.startedAt), ""];
   for (const s of m.transcript) {
     const key = speakerKey(s);
@@ -706,18 +716,31 @@ setInterval(() => {
 
 // --- notes autosave ---
 let saveTimer = null;
+let notesPending = null; // { id, notes } typed but not saved yet
 $("notes").addEventListener("input", () => {
   if (!state.current) return;
   $("saveState").textContent = "…";
+  notesPending = { id: state.current.meta.id, notes: $("notes").value };
   clearTimeout(saveTimer);
-  const id = state.current.meta.id;
-  const val = $("notes").value;
-  saveTimer = setTimeout(async () => {
-    await api("PUT", `meetings/${id}/notes`, { notes: val });
-    $("saveState").textContent = "saved";
-    setTimeout(() => ($("saveState").textContent = ""), 1500);
-  }, 600);
+  saveTimer = setTimeout(saveNotesNow, 600);
 });
+async function saveNotesNow() {
+  clearTimeout(saveTimer);
+  const p = notesPending;
+  if (!p) return;
+  try {
+    await api("PUT", `meetings/${p.id}/notes`, { notes: p.notes });
+  } catch (e) {
+    $("saveState").textContent = "not saved";
+    // the daemon may be restarting: keep trying until it takes them
+    if (notesPending === p) saveTimer = setTimeout(saveNotesNow, 3000);
+    return;
+  }
+  if (notesPending !== p) return; // more was typed meanwhile
+  notesPending = null;
+  $("saveState").textContent = "saved";
+  setTimeout(() => { if (!notesPending) $("saveState").textContent = ""; }, 1500);
+}
 
 // --- title edit ---
 $("title").addEventListener("change", async () => {
@@ -741,6 +764,7 @@ $("search").addEventListener("input", () => {
 $("generateBtn").onclick = async () => {
   if (!state.current) return;
   try {
+    await saveNotesNow(); // the last words typed count too
     await api("POST", `meetings/${state.current.meta.id}/generate`);
   } catch (e) {
     toast(e.message);
@@ -797,7 +821,7 @@ $("connectModal").onclick = (e) => {
 
 // --- websocket ---
 function connectWS() {
-  const ws = new WebSocket(`ws://${location.host}/ws`);
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     handleWS(msg);
@@ -837,7 +861,8 @@ function handleWS(msg) {
       if (state.current && state.current.meta.id === msg.meetingId) {
         state.current.transcript.push(msg.segment);
         renderTranscript();
-        renderSpeakers();
+        // a rebuild would eat a name being typed into a chip
+        if (!$("speakers").contains(document.activeElement)) renderSpeakers();
       }
       break;
     case "meetingImported": // a recording arrived from the iPhone app
@@ -941,7 +966,6 @@ function handleWS(msg) {
       }
       break;
     case "notesStart":
-      state.generatingFor = msg.meetingId;
       state.streamBuf = "";
       if (state.current && state.current.meta.id === msg.meetingId) {
         $("generateBtn").disabled = true;
@@ -957,7 +981,6 @@ function handleWS(msg) {
       }
       break;
     case "notesDone":
-      state.generatingFor = null;
       $("generateBtn").disabled = false;
       $("generateBtn").textContent = "✨ Generate";
       if (state.current && state.current.meta.id === msg.meetingId) {
@@ -966,7 +989,6 @@ function handleWS(msg) {
       }
       break;
     case "notesError":
-      state.generatingFor = null;
       $("generateBtn").disabled = false;
       $("generateBtn").textContent = "✨ Generate";
       toast("Notes generation failed: " + msg.message);

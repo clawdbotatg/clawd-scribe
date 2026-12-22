@@ -59,16 +59,16 @@ and the MCP server (§9) trivial.
 | Piece | Tool | Why |
 |---|---|---|
 | Audio capture | Swift + ScreenCaptureKit (~400 lines) | Only sane way to get system audio + mic on macOS; needs macOS 15+ for `SCStreamConfiguration.captureMicrophone` |
-| Transcription | `whisper-cli` from whisper.cpp (Homebrew) | Local, fast, battle-tested; `small.en` is the speed/quality sweet spot |
+| Transcription | `whisper-cli` from whisper.cpp (Homebrew) | Local, fast, battle-tested; `large-v3-turbo` is far better on names and jargon and still ~7x real time; `small.en` for low RAM |
 | Diarization | sherpa-onnx (npm `sherpa-onnx-node`) + pyannote segmentation 3.0 + NeMo TitaNet-small embeddings | All-local ONNX pipeline; the only viable no-Python option we found |
 | Notes LLM | Ollama, any model (`/api/chat`, streaming NDJSON) | Local; endpoint/model configurable so any OpenAI-ish server works |
 | Window vision | Swift + ScreenCaptureKit + Apple Vision OCR (~370 lines) | On-device OCR is shockingly good; no model download |
-| Daemon | Node 18+, **zero framework** — `http` + `ws` only | Whole server is ~2,400 lines; two npm deps total (`ws`, `sherpa-onnx-node`) |
+| Daemon | Node 18+, **zero framework** — `http` + `ws` only | Two npm deps are all you need (`ws`, `sherpa-onnx-node`) |
 | UI | One static HTML page, vanilla JS, no build step | Live view over WebSocket; keeps the project auditable |
 | Agent access | MCP server, zero-dep, stdio + HTTP transports | Reads the data folder directly, works with the daemon down |
 
 The "no framework, no build step" choice is deliberate: the pitch is
-*private and auditable*, and 2,400 total lines with two dependencies is
+*private and auditable*, and a small codebase with two dependencies is
 something a user can actually read.
 
 ## 3. Build order
@@ -237,10 +237,16 @@ What we learned, in descending order of pain:
   browser tab; whole-word title match only — "meet" must not match "meeting
   notes").
 - **Fusion rule** (voice cluster ↔ visual timeline): accumulate
-  overlap-seconds per (cluster, name); assign only if best ≥ 3 s **and**
-  ≥ 1.5× the runner-up, and the name is on the roster. When vision names two
-  clusters the same person, they *are* the same person — diarization split
-  one voice; merge the clusters (keep the one with more talk time).
+  overlap-seconds per (cluster, name); assign only if best ≥ 15 s, ≥ 2× the
+  runner-up **and** ≥ 15% of that voice's talk time, and the name was seen
+  under a face (shared screens put headings inside the highlight too). We
+  started looser (3 s, 1.5×) and it put wrong names on people. Exclude the
+  user's own tile: it lights up while they talk over a remote voice. One name
+  goes to one cluster only, the best match: a highlight stuck on a presenter
+  otherwise names everybody after them.
+- **Split voices are fixed by voice, not by name**: after clustering, embed
+  each cluster and merge pairs with cosine ≥ 0.6 (0.45 when either is under
+  30 s); hand leftover scraps under 8 s to the nearest voice in time.
 - **Faces** (optional garnish): Vision face detection, pair each face to the
   name label *below* it on the same tile, nearest-gap first, one-to-one.
   Require ≥3 consistent votes before saving a crop. Great for "who did I
@@ -279,8 +285,8 @@ The countermeasures, all of which we ship:
    reboots and updates.
 2. **Preflight probe**: run the capture helper for a few seconds and count
    stdout bytes. Because silence is still bytes, ≥0.5 s of PCM = healthy;
-   zero bytes = the grant is wedged. Run it at boot and shortly before
-   calendar events.
+   zero bytes = the grant is wedged (or every screen is off: system audio
+   needs a display that is on, so tell the two apart). Run it at boot.
 3. **Loud alarm when dead**: macOS notification + modal dialog
    (`osascript`) + open the exact Settings pane
    (`open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"`)
@@ -308,7 +314,7 @@ errors"; "do not invent". Send the transcript with `[m:ss] Name:` line
 prefixes. Stream tokens to the UI. Strip `<think>…</think>` — reasoning
 models leak it. **Watch RAM**: a 35B model alongside Chrome + friends
 swap-thrashed a 24 GB machine into uselessness; default to something like
-`qwen3:4b` and let power users upgrade.
+`qwen3.5:4b` and let power users upgrade.
 
 **Calendar.** "What event is on right now" (running, or starting within ~10
 min) titles the recording and gives the notes LLM the invite as context —
@@ -370,7 +376,7 @@ networks) · not encrypted at rest (FileVault) · macOS-only.
 ## 11. Shopping list
 
 Hardware: Apple Silicon Mac, macOS 15+, 16 GB RAM (whisper `small.en` +
-qwen3:4b fit comfortably; leave headroom for the meeting itself).
+qwen3.5:4b fit comfortably; leave headroom for the meeting itself).
 
 Software: Xcode CLT (`swiftc`) · Homebrew: `whisper-cpp`, `ollama` · Node 18+
 · npm: `ws`, `sherpa-onnx-node`.

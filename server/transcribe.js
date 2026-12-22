@@ -51,6 +51,7 @@ function run(bin, args) {
     const proc = spawn(bin, args);
     let out = "";
     let err = "";
+    proc.stdout.setEncoding("utf8"); // a letter can straddle two reads
     proc.stdout.on("data", (d) => (out += d));
     proc.stderr.on("data", (d) => (err += d));
     proc.on("error", reject);

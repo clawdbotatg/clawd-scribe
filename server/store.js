@@ -1,10 +1,14 @@
 // Meeting storage — each meeting is a folder under data/meetings/<id>/ with:
 //   meta.json       title, timestamps, status
-//   transcript.json array of { t, text } segments (t = seconds from start)
+//   transcript.json array of { t, end, who, speaker, text } (t = seconds from start)
 //   notes.md        user's raw notes typed during/after the meeting
 //   summary.md      LLM-generated notes
 //   chat.json       the call's chat, read from the call's browser tab (server/chat.js)
-//   audio.wav       full meeting audio (16k mono s16le), if keepAudio is on
+//   audio.wav       full meeting audio (16k stereo s16le, L = mic, R = everyone else), if keepAudio is on
+//   turns.json      who-spoke-when from speaker ID (server/diarize.js)
+//   vision.json     names + speaking timeline from the meeting window, with
+//                   faces/*.jpg and shots/*.jpg (server/watcher.js)
+//   phone.json      what the iPhone app last sent (server/import.js)
 const fs = require("fs");
 const path = require("path");
 
@@ -52,7 +56,7 @@ function createMeeting(title, titleSource) {
     durationSec: 0,
     status: "recording",
   };
-  fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2));
+  saveMeta(meta);
   fs.writeFileSync(path.join(dir, "transcript.json"), "[]");
   return meta;
 }
@@ -68,13 +72,66 @@ function saveMeta(meta) {
   );
 }
 
+// One unreadable meta.json hides that meeting, not the whole list.
+const warnedMeta = new Set();
 function listMeetings() {
   ensureDirs();
-  return fs
-    .readdirSync(MEETINGS_DIR)
-    .filter((d) => fs.existsSync(path.join(MEETINGS_DIR, d, "meta.json")))
-    .map((d) => JSON.parse(fs.readFileSync(path.join(MEETINGS_DIR, d, "meta.json"), "utf8")))
-    .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
+  const out = [];
+  for (const d of fs.readdirSync(MEETINGS_DIR)) {
+    const p = path.join(MEETINGS_DIR, d, "meta.json");
+    if (!fs.existsSync(p)) continue;
+    try {
+      out.push(JSON.parse(fs.readFileSync(p, "utf8")));
+    } catch (e) {
+      if (!warnedMeta.has(d)) console.error(`[store] skipping ${d}: ${e.message}`);
+      warnedMeta.add(d);
+    }
+  }
+  return out.sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
+}
+
+// A daemon killed mid-recording leaves the meeting at "recording" for good,
+// and its WAV with a zero-length header. Close both, using what was saved to
+// say how long it ran. Call only when no recording can be running. → ids
+function closeInterrupted() {
+  const ids = [];
+  for (const meta of listMeetings()) {
+    if (meta.status !== "recording") continue;
+    try {
+      const segs = getTranscript(meta.id);
+      const last = segs[segs.length - 1];
+      let sec = last ? (last.end != null ? last.end : last.t) : 0;
+      const wav = path.join(meetingDir(meta.id), "audio.wav");
+      if (fs.existsSync(wav)) sec = Math.max(sec, closeWav(wav) / WAV_BYTES_PER_SEC);
+      meta.status = "done";
+      meta.durationSec = Math.round(sec);
+      meta.endedAt = new Date(Date.parse(meta.startedAt) + sec * 1000).toISOString();
+      saveMeta(meta);
+      ids.push(meta.id);
+    } catch (e) {
+      console.error(`[store] could not close ${meta.id}: ${e.message}`);
+    }
+  }
+  return ids;
+}
+
+// Write the real sizes into a WAV header we left at zero. → bytes of audio
+const WAV_BYTES_PER_SEC = 16000 * 2 * 2;
+function closeWav(wavPath) {
+  const bytes = fs.statSync(wavPath).size - 44;
+  if (bytes <= 0) return 0;
+  if (bytes + 36 > 0xffffffff) return bytes; // more than a WAV header can say
+  const fd = fs.openSync(wavPath, "r+");
+  try {
+    const n = Buffer.alloc(4);
+    n.writeUInt32LE(36 + bytes);
+    fs.writeSync(fd, n, 0, 4, 4);
+    n.writeUInt32LE(bytes);
+    fs.writeSync(fd, n, 0, 4, 40);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return bytes;
 }
 
 function getTranscript(id) {
@@ -92,10 +149,12 @@ function appendTranscript(id, segment) {
 // synchronous read-modify-write, like appendTranscript: the daemon is one
 // thread, so a delete can't interleave with the recorder's appends or
 // diarization's relabel. A segment is identified by content, not index —
-// the list grows while recording — and both channels can share a t, so the
-// key is t + speaker + text.
+// the list grows while recording — and both channels can share a t (and a
+// "Yeah."), so the key is t + who + speaker + text. A caller that doesn't say
+// who matches either side.
 function sameSegment(a, b) {
-  return a.t === b.t && a.text === b.text && (a.speaker ?? null) === (b.speaker ?? null);
+  return a.t === b.t && a.text === b.text && (a.speaker ?? null) === (b.speaker ?? null) &&
+    (b.who == null || a.who === b.who);
 }
 
 // → { index, segment } of the removed line, or null if it isn't there.
@@ -239,6 +298,7 @@ module.exports = {
   getMeta,
   saveMeta,
   listMeetings,
+  closeInterrupted,
   getTranscript,
   appendTranscript,
   deleteSegment,

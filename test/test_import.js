@@ -54,6 +54,20 @@ assert.strictEqual(m.transcript[0].speaker, 1);
 assert.deepStrictEqual(m.meta.speakers, { 1: "Tom" });
 console.log("ok: a resend keeps the Mac's speaker labels");
 
+// edits made on the Mac survive a resend; an edit on the phone still arrives
+const mine = store.getMeta(r.id);
+mine.title = "Named on the Mac";
+store.saveMeta(mine);
+store.writeText(r.id, "summary.md", "better summary");
+store.deleteSegment(r.id, { t: 9, who: "them", speaker: 1, text: "Second line." });
+r = imp.importText(store, PHONE_ID, { ...body, notes: "newer notes" });
+m = store.getMeeting(r.id);
+assert.deepStrictEqual([m.meta.title, m.notes, m.summary, m.transcript.length], ["Named on the Mac", "newer notes", "better summary", 1]);
+assert.deepStrictEqual(m.meta.speakers, { 1: "Tom" });
+r = imp.importText(store, PHONE_ID, { ...body, notes: "newer notes", meta: { ...body.meta, title: "Named on the phone" } });
+assert.strictEqual(store.getMeta(r.id).title, "Named on the phone");
+console.log("ok: a resend keeps what was edited on the Mac");
+
 // a changed transcript replaces the old one and drops the stale labels
 r = imp.importText(store, PHONE_ID, { ...body, transcript: [...body.transcript, { t: 13, end: 15, text: "More." }] });
 assert.strictEqual(r.changed, true);

@@ -4,8 +4,8 @@
 // shows it ON, capture delivers zero frames — typically after a reboot or a
 // Sequoia grant re-validation). The daemon can't repair that itself; only a
 // human toggling the grant OFF/ON can. So the job here is to make the failure
-// LOUD and EARLY instead of silent: a self-test probe run at boot and before
-// calendar meetings, and an on-screen alarm (notification + modal dialog +
+// LOUD and EARLY instead of silent: a self-test probe run at boot, and an
+// on-screen alarm (notification + modal dialog +
 // the exact Settings pane opened) the moment capture is known dead.
 const { spawn } = require("child_process");
 const fs = require("fs");
