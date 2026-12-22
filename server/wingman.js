@@ -425,12 +425,13 @@ class Wingman extends EventEmitter {
     const def = this.data.defs.find((d) => d.key === key);
     if (!def || !def.text || ["asking", "done"].includes(def.moreState)) return;
     def.moreState = "asking";
+    const web = !!def.url; // the short one needed a search; the rest is quicker without
     def.more = null;
     this.push();
     try {
-      const { text } = await this.reply(this.models.smart, DEFINE_MORE + DEFINE_WEB,
+      const { text } = await this.reply(this.models.smart, DEFINE_MORE + (web ? DEFINE_WEB : ""),
         `${this.aboutWord(def.term, around)}\n\nThe short meaning they read: ${def.text}`,
-        { web: true, timeoutMs: 45000, onText: (t) => {
+        { web, timeoutMs: 45000, onText: (t) => {
           def.more = t.trim().slice(0, 1500);
           this.emit("update", this.data);
         } });
