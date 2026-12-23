@@ -3,7 +3,7 @@
 // Run: node test/test_obs.js
 const assert = require("assert");
 const { WebSocketServer } = require("ws");
-const { setup, connect, pickMeeting, projectorUp, layout } = require("../server/obs");
+const { setup, openProjector, ObsWatch, connect, pickMeeting, projectorUp, layout } = require("../server/obs");
 
 const MONITORS = [
   { monitorIndex: 0, monitorName: "Main(0)", monitorPositionX: 0, monitorPositionY: 0, monitorWidth: 2560, monitorHeight: 1440 },
@@ -61,12 +61,12 @@ function fakeObs(over = {}) {
   return { s, wss };
 }
 
-async function run(over, meeting = { id: 7, title: "Meet - demo" }) {
+async function run(over, meeting = { id: 7, title: "Meet - demo" }, fn = setup) {
   const { s, wss } = fakeObs(over);
   await new Promise((r) => (wss.address() ? r() : wss.once("listening", r)));
   const config = { obs: { scene: "teleprompter", display: "CF15T", url: `ws://127.0.0.1:${wss.address().port}` }, watcher: { patterns: ["meet"] } };
   try {
-    const out = await setup(config, { look: async () => ({ meeting, windows: s.windows }), wait: async () => {} });
+    const out = await fn(config, { look: async () => ({ meeting, windows: s.windows }), wait: async () => {} });
     return { s, out };
   } catch (error) {
     return { s, error };
@@ -147,6 +147,33 @@ async function run(over, meeting = { id: 7, title: "Meet - demo" }) {
   r = await run({ settings: { type: 1, window: 3 }, monitors: [MONITORS[0]] });
   assert.match(r.error.message, /isn't connected/);
   assert.deepStrictEqual(r.s.changes, []);
+
+  // OBS just started: projector on the right display by name, though OBS put
+  // one on another; the capture isn't touched and no meeting is needed
+  r = await run({ studio: false, preview: null, windows: [{ ...PROJ, x: 0, y: 0 }], settings: { type: 1, window: 3 } }, null, openProjector);
+  assert.ifError(r.error);
+  assert.deepStrictEqual(r.s.changes, ["SetStudioModeEnabled", "SetCurrentPreviewScene", "OpenVideoMixProjector"]);
+  assert.ok(projectorUp(r.s.windows, MONITORS[1]));
+  r = await run({ program: "teleprompter", windows: [] }, null, openProjector);
+  assert.match(r.error.message, /Nothing changed/);
+  assert.deepStrictEqual(r.s.changes, []);
+
+  // once per start of OBS, retried while it loads; not for one already running
+  let obsNow = { pid: 5, ageMs: 3600e3 }, tries = 0, failing = 0;
+  const w = new ObsWatch({ obs: { display: "CF15T" } }, {
+    find: async () => obsNow, wait: async () => {},
+    open: async () => { tries++; if (failing-- > 0) throw new Error("not ready"); },
+  });
+  const after = async (p) => { obsNow = p; tries = 0; await w.look(); return tries; };
+  assert.strictEqual(await after(obsNow), 0);
+  assert.strictEqual(await after(null), 0);
+  failing = 2;
+  assert.strictEqual(await after({ pid: 6, ageMs: 3000 }), 3);
+  assert.strictEqual(await after({ pid: 6, ageMs: 8000 }), 0);
+  failing = 99;
+  assert.strictEqual(await after({ pid: 7, ageMs: 3000 }), 6);
+  w.open = async () => { tries++; throw Object.assign(new Error("not up"), { asked: true }); };
+  assert.strictEqual(await after({ pid: 8, ageMs: 3000 }), 1); // never a stack of projectors
 
   // projector: buried under a big window, on another display, or too small
   const big = { ...PROJ, app: "Google Chrome", title: "x" };

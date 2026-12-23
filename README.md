@@ -117,6 +117,8 @@ With OBS installed, **Set up OBS teleprompter** sits above the Record button. On
 
 Press it again whenever the meeting moves to another window (a new call, or its tab dragged out): OBS doesn't follow it by itself, and refuses windows newer than its last look at the list, so the button refreshes that list first (`server/obs.js`).
 
+When OBS starts, the projector is opened on the teleprompter by itself (`obs.openOnStart`). Untick **Save projectors on exit** in OBS (Settings → General): OBS saves the display's number, which can change with a reboot, and then opens it on the wrong screen.
+
 ### Claude Wingman (optional, not local)
 
 A mustard button above **My notes** while recording. Off by default, and off again

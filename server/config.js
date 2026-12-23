@@ -145,6 +145,7 @@ const DEFAULTS = {
   obs: {
     scene: "teleprompter", // the scene holding the macOS Screen Capture
     display: "CF15T", // the teleprompter's display name, or part of it
+    openOnStart: true, // when OBS starts, open the projector on that display
     url: null,
     password: null,
   },

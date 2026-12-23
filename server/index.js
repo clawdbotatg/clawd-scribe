@@ -18,7 +18,7 @@ const { Wingman } = require("./wingman");
 const { LiveVoices } = require("./voices");
 const { Glance, checkScreen } = require("./glance");
 const { meetingPicture } = require("./screen");
-const { setupTeleprompter, obsInstalled } = require("./obs");
+const { setupTeleprompter, obsInstalled, ObsWatch } = require("./obs");
 const { sttInstalled } = require("./transcribe");
 const { diarizeMeeting, modelsAvailable, autoNameSpeakers } = require("./diarize");
 const phoneImport = require("./import");
@@ -1059,6 +1059,7 @@ server.listen(config.port, config.host, () => {
   for (const id of store.closeInterrupted()) console.error(`[store] ${id} was cut off mid-recording — closed it`);
   resumeAfterRestart();
   if (config.wingman.screen && config.wingman.screen.ssh) checkScreen(config.wingman.screen);
+  if (config.obs.openOnStart && obsInstalled()) new ObsWatch(config).start();
 
   // Boot self-test: the 2026-08-17 incident started with a reboot that wedged
   // the grant overnight — catch that hours before the first meeting, not
