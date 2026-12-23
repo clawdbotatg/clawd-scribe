@@ -879,10 +879,7 @@ async function handle(req, res) {
         // GET /api/meetings/:id
         if (req.method === "GET" && !parts[3]) {
           const m = store.getMeeting(id);
-          try {
-            m.wingman = JSON.parse(store.readText(id, "wingman.json") || "null");
-          } catch {}
-          if (m.wingman) delete m.wingman.mapped; // bookkeeping
+          m.wingman = store.getWingman(id);
           if (m.wingman) m.wingman.on = !!wingman && wingman.on_ && wingman.id === id;
           return json(res, 200, m);
         }

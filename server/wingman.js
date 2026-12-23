@@ -170,7 +170,7 @@ class Wingman extends EventEmitter {
     this.todoSoon = false;
     this.lastTodos = 0;
     this.toSpot = []; // lines not yet checked for questions
-    this.data = { on: true, now: null, tldr: null, topics: [], qa: [], todos: [], ask: null, terms: [], defs: [], error: null };
+    this.data = { on: true, now: null, tldr: null, topics: [], qa: [], todos: [], ask: null, asks: [], terms: [], defs: [], error: null };
     try {
       const old = JSON.parse(store.readText(meetingId, "wingman.json") || "null");
       if (old) {
@@ -481,6 +481,9 @@ class Wingman extends EventEmitter {
       if (!old.hidden) Object.assign(old, { more: more || old.more, settled: false });
     } else if (text) {
       this.data.ask = { id: crypto.randomBytes(4).toString("hex"), text, more, until: Date.now() + ASK_SHOWN, settled: false, hidden: false };
+      // the one on screen is replaced; this list stays with the meeting
+      const last = this.recent(1).pop();
+      if (!this.data.asks.some((x) => x.text === text)) this.data.asks = [...this.data.asks, { t: last ? last.t : 0, text, more }].slice(-100);
     } else if (this.askOpen()) old.settled = true;
   }
 

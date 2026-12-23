@@ -151,6 +151,11 @@ offers to put it on your to-do list: Yes, No, or it goes away after 40 seconds. 
 `["/path/to/todo", "add"]`; the text becomes its last argument. Nothing is added
 without a yes.
 
+**Kept with the meeting.** The TLDR, topics, what was asked of you, questions and answers,
+to-dos and looked-up words are saved in the meeting's `wingman.json`, and search and
+[MCP](#ask-claude-about-your-calls-mcp) find them too. Deleting a transcript line later
+doesn't change what Wingman already wrote about it.
+
 **What leaves your machine while it is on:** the transcript text, including what the
 others say and the call so far, plus the call's title, invitees' names and yours, go to
 Claude; looked-up questions go to web search. **Look at the screen** also sends one

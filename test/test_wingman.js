@@ -241,6 +241,7 @@ out({ type: "result", is_error: false, result: "hello", usage: { input_tokens: 5
   assert.strictEqual(w.data.ask.hidden, true, "a hidden ask doesn't come back");
   w.setAsk("Sign the form", null);
   assert.deepStrictEqual([w.data.ask.text, w.data.ask.hidden], ["Sign the form", false]);
+  assert.deepStrictEqual(w.data.asks.map((x) => x.text), ["Pick a venue", "Sign the form"], "every ask is kept once");
   w.data.ask.until = Date.now() - 1;
   w.tick();
   w.setAsk("Sign the form", null);

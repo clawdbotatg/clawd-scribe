@@ -8,6 +8,7 @@
 //   turns.json      who-spoke-when from speaker ID (server/diarize.js)
 //   vision.json     names + speaking timeline from the meeting window, with
 //                   faces/*.jpg and shots/*.jpg (server/watcher.js)
+//   wingman.json    what Claude Wingman collected, if it was on (server/wingman.js)
 //   phone.json      what the iPhone app last sent (server/import.js)
 const fs = require("fs");
 const path = require("path");
@@ -211,6 +212,29 @@ function saveChat(id, messages) {
   atomicWrite(path.join(meetingDir(id), "chat.json"), JSON.stringify(messages, null, 1));
 }
 
+// What Claude Wingman collected during the call, or null if it was never on.
+function getWingman(id) {
+  try {
+    const w = JSON.parse(readText(id, "wingman.json") || "null");
+    if (w) delete w.mapped; // bookkeeping
+    return w;
+  } catch {
+    return null;
+  }
+}
+
+function wingmanSearchText(w) {
+  if (!w) return "";
+  return [
+    w.tldr,
+    ...(w.topics || []).flatMap((x) => [x.title, x.gist, x.outcome]),
+    ...(w.qa || []).flatMap((x) => [x.q, x.a, x.more]),
+    ...(w.asks || []).flatMap((x) => [x.text, x.more]),
+    ...(w.todos || []).map((x) => x.text),
+    ...(w.defs || []).flatMap((x) => [x.term, x.text, x.more]),
+  ].filter(Boolean).join(" · ");
+}
+
 function getMeeting(id) {
   return {
     meta: getMeta(id),
@@ -249,6 +273,7 @@ function searchMeetings(query) {
       ["speakers", speakerNames],
       ["notes", notes],
       ["summary", summary],
+      ["wingman", wingmanSearchText(getWingman(meta.id))],
       ["chat", chat],
       ["transcript", transcript],
     ];
@@ -308,6 +333,7 @@ module.exports = {
   getVision,
   getChat,
   saveChat,
+  getWingman,
   getMeeting,
   deleteMeeting,
   searchMeetings,

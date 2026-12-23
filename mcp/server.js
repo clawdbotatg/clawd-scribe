@@ -50,13 +50,35 @@ function metaLine(meta) {
   );
 }
 
+// What Claude Wingman collected during the call, as markdown sections.
+function wingmanText(w, meta) {
+  const out = [];
+  const list = (title, items, line) => {
+    if ((items || []).length) out.push(`### ${title}`, ...items.map(line), "");
+  };
+  const at = (x) => `- [${fmtClock(x.t || 0)}] `;
+  if (w.tldr) out.push("### TLDR", w.tldr, "");
+  list("Topics", w.topics, (x) => `${at(x)}${x.title}${x.gist ? `: ${x.gist}` : ""}${x.outcome ? ` => ${x.outcome}` : ""}`);
+  if (w.coveredTo && (w.topics || []).length) {
+    out.push(`(TLDR and topics cover the call up to ${fmtClock(w.coveredTo)}${meta.durationSec ? ` of ${fmtClock(meta.durationSec)}` : ""}.)`, "");
+  }
+  list("Asked of the user", w.asks, (x) => `${at(x)}${x.text}${x.more ? ` (${x.more})` : ""}`);
+  list("Questions and answers", (w.qa || []).filter((x) => x.a && x.state !== "failed"), (x) =>
+    `${at(x)}${x.mine ? "(the user asked Wingman) " : ""}${x.q}\n  ${[x.a, x.more].filter(Boolean).join(" ")}` +
+    `${x.url ? ` ${x.url}` : ""}${x.state === "quick-only" ? " (quick answer, not checked)" : ""}`);
+  const todo = { added: "added to the user's to-do list", adding: "being added", no: "user said no" };
+  list("To-dos offered", w.todos, (x) => `- ${x.text} (${todo[x.state] || "not answered"})`);
+  list("Words looked up", (w.defs || []).filter((x) => x.text), (x) => `- ${x.term}: ${[x.text, x.more].filter(Boolean).join(" ")}`);
+  return out.join("\n").trim();
+}
+
 // --- tools ---
 const TOOLS = [
   {
     name: "search_meetings",
     description:
       "Full-text search across every recorded meeting/call — titles, speaker names, your notes, " +
-      "generated summaries, the call's text chat, and the word-for-word transcripts. Case-insensitive; matches the exact " +
+      "generated summaries, Claude Wingman's topics and answers, the call's text chat, and the word-for-word transcripts. Case-insensitive; matches the exact " +
       "phrase or, failing that, meetings containing ALL the words anywhere. Returns matching meetings " +
       "with a snippet and, for transcript hits, the matching lines with timestamps. Use this first " +
       "when looking for 'that call where we discussed X' or calls with a person.",
@@ -83,7 +105,8 @@ const TOOLS = [
     name: "get_meeting",
     description:
       "Load one meeting by id: metadata, participants, your raw notes, the call's text chat, and the " +
-      "generated summary notes. Does NOT include the word-for-word transcript — call get_transcript for that.",
+      "generated summary notes. If Claude Wingman was on, also what it collected live: TLDR, topics with " +
+      "times, what was asked of the user, questions with answers, to-dos and looked-up words. Does NOT include the word-for-word transcript — call get_transcript for that.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string", description: "meeting id from list/search" } },
@@ -181,6 +204,9 @@ const HANDLERS = {
       out.push("");
     }
     out.push("## Generated summary", m.summary.trim() || "(none — summary was never generated)", "");
+    const w = store.getWingman(m.meta.id);
+    const collected = w && wingmanText(w, m.meta);
+    if (collected) out.push("## Claude Wingman (AI notes made live during the call; \"you\" is the user)", collected, "");
     out.push(`For exact wording, call get_transcript with id "${m.meta.id}".`);
     return out.join("\n");
   },
