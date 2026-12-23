@@ -159,7 +159,7 @@ const DEFAULTS = {
   },
   watcher: {
     enabled: true, // watch the meeting window for names + active speaker
-    patterns: ["meet", "zoom", "teams", "webex"],
+    patterns: ["meet", "zoom", "teams", "webex", "vdo.ninja"],
     // active-speaker tile border colors: Meet blues (classic + current
     // light-cornflower #a8c7fa frame), Zoom green. Sampled from a real
     // 2026-06 Meet call where the old blues matched zero pixels.
@@ -186,6 +186,8 @@ function migrate(cfg) {
     if (cfg.watcher.autoStopMin === 0 && !cfg.autoStop) cfg.autoStop = { quietMin: 0, overQuietMin: 0, maxMin: 0 };
     delete cfg.watcher.autoStopMin;
   }
+  // 2026-12-23: VDO.Ninja calls count as meetings too
+  if (cfg.watcher && String(cfg.watcher.patterns) === "meet,zoom,teams,webex") cfg.watcher.patterns = [...DEFAULTS.watcher.patterns];
   const cal = cfg.calendar;
   if (!cal) return;
   // 2026-09-23: titles come from the calendar again, read at Record. The old

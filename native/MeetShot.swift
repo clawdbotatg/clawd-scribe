@@ -11,7 +11,7 @@ import Foundation
 import ImageIO
 import ScreenCaptureKit
 
-var patterns = ["meet", "zoom", "teams", "webex"]
+var patterns = ["meet", "zoom", "teams", "webex", "vdo.ninja"]
 var find = false
 var id = 0
 var title = ""

@@ -23,7 +23,7 @@ import ScreenCaptureKit
 import Vision
 
 struct Opts {
-    var patterns = ["meet", "zoom", "teams", "webex"]
+    var patterns = ["meet", "zoom", "teams", "webex", "vdo.ninja"]
     var colors: [[Int]] = [[26, 115, 232], [66, 133, 244], [35, 217, 89]]
     var tolerance = 90
     var debug = false

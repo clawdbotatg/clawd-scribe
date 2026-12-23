@@ -138,7 +138,14 @@ async function run(over, meeting = { id: 7, title: "Meet - demo" }, fn = setup) 
   assert.strictEqual(pick(win("Zoom Workplace", 6, 900), win("Zoom Meeting", 6)), "Zoom Meeting");
   assert.strictEqual(pick(win("Zoom Workplace", 6, 900), win("Standup | Jitsi Meet", 2)), "Standup | Jitsi Meet");
   assert.strictEqual(pick(win("Jitsi Meet", 2, 900), win("Meet - demo", 2)), "Meet - demo"); // Jitsi's start page
+  assert.strictEqual(pick(win("Zoom Workplace", 6, 900), win("VDO.Ninja: DemoRoom 🔊", 2)), "VDO.Ninja: DemoRoom 🔊");
   assert.strictEqual(pick(), undefined);
+
+  // an untouched list of meeting apps gains VDO.Ninja; an edited one is kept
+  const { migrate } = require("../server/config");
+  const moved = (patterns) => { const c = { watcher: { patterns } }; migrate(c); return c.watcher.patterns; };
+  assert.ok(moved(["meet", "zoom", "teams", "webex"]).includes("vdo.ninja"));
+  assert.deepStrictEqual(moved(["meet"]), ["meet"]);
 
   // no meeting, or no teleprompter display: nothing in OBS is changed
   r = await run({ settings: { type: 1, window: 3 } }, null);

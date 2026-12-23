@@ -40,7 +40,7 @@ function obsSettings(file = OBS_CONFIG) {
 const obsInstalled = () => fs.existsSync(OBS_CONFIG);
 
 // The title says it is a call, not just an open app or a page with "meet" in it.
-const isCall = (w) => /^meet\s*[-–—]\s|\|\s*jitsi meet\b|\bzoom (meeting|webinar)\b/i.test(w.title);
+const isCall = (w) => /^meet\s*[-–—]\s|\|\s*jitsi meet\b|\bzoom (meeting|webinar)\b|^vdo\.ninja:\s/i.test(w.title);
 
 // Which window is the call. A meeting app that is merely open (a Teams chat,
 // Zoom's home window) must not beat a call running in the browser, so signs of

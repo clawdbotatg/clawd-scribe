@@ -263,7 +263,7 @@ Edit `data/config.json` (created on first run):
   },
   "watcher": {
     "enabled": true,      // watch the meeting window during recording
-    "patterns": ["meet", "zoom", "teams", "webex"],
+    "patterns": ["meet", "zoom", "teams", "webex", "vdo.ninja"],
     "colors": [[26,115,232],[66,133,244],[168,199,250],[35,217,89]],  // highlight border colors
     "tolerance": 90
   },
