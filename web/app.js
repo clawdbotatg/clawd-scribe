@@ -7,6 +7,7 @@ let state = {
   recording: false,
   recordingMeetingId: null,
   recStart: null,
+  generating: new Set(), // meeting ids whose notes are being written right now
   streamBuf: "",
   search: "",        // current search query ("" = show full list)
   searchResults: [], // results from /api/search when search is active
@@ -519,6 +520,14 @@ function renderCalAlso() {
   });
 }
 
+// Busy only for the meeting whose notes are being written: another meeting
+// generating must not lock this one.
+function renderGenerateBtn() {
+  const busy = !!state.current && state.generating.has(state.current.meta.id);
+  $("generateBtn").disabled = busy;
+  $("generateBtn").textContent = busy ? "generating…" : "✨ Generate";
+}
+
 function showEmpty() {
   state.current = null;
   $("meeting").classList.add("hidden");
@@ -551,6 +560,7 @@ async function openMeeting(id) {
   renderCalInfo();
   renderCalAlso();
   renderSummary();
+  renderGenerateBtn();
   renderChat();
   if (!refresh) wingSaid(null);
   renderWingman();
@@ -1155,6 +1165,11 @@ function handleWS(msg) {
     case "meetingImported": // a recording arrived from the iPhone app
       refreshMeetings();
       break;
+    case "meetingDiscarded": // an empty recording that never got audio was deleted
+      notesPending.delete(msg.meetingId);
+      if (state.current && state.current.meta.id === msg.meetingId) showEmpty();
+      refreshMeetings();
+      break;
     case "diarizeStart":
       if (state.current && state.current.meta.id === msg.meetingId) {
         $("diarizeBtn").disabled = true;
@@ -1253,10 +1268,10 @@ function handleWS(msg) {
       }
       break;
     case "notesStart":
-      state.streamBuf = "";
+      state.generating.add(msg.meetingId);
+      renderGenerateBtn();
       if (state.current && state.current.meta.id === msg.meetingId) {
-        $("generateBtn").disabled = true;
-        $("generateBtn").textContent = "generating…";
+        state.streamBuf = "";
         $("summary").innerHTML = "";
       }
       break;
@@ -1268,16 +1283,16 @@ function handleWS(msg) {
       }
       break;
     case "notesDone":
-      $("generateBtn").disabled = false;
-      $("generateBtn").textContent = "✨ Generate";
+      state.generating.delete(msg.meetingId);
+      renderGenerateBtn();
       if (state.current && state.current.meta.id === msg.meetingId) {
         state.current.summary = msg.summary;
         renderSummary();
       }
       break;
     case "notesError":
-      $("generateBtn").disabled = false;
-      $("generateBtn").textContent = "✨ Generate";
+      state.generating.delete(msg.meetingId);
+      renderGenerateBtn();
       toast("Notes generation failed: " + msg.message);
       break;
   }
@@ -1290,6 +1305,7 @@ function handleWS(msg) {
   const status = await api("GET", "status");
   state.lanUrl = status.lanUrl || null;
   state.wingmanReady = !!status.wingman;
+  state.generating = new Set(status.generating || []);
   $("obsBtn").classList.toggle("hidden", !status.obs);
   if (status.phoneUrl) {
     $("phoneLink").href = status.phoneUrl;

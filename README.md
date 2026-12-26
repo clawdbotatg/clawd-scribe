@@ -318,8 +318,8 @@ Two transports, same tools:
 ```
 
 The easy way to get either: hit **🔌 Connect Claude** at the bottom of the sidebar — it
-fills in the URL and absolute paths for you, plus a paste-able skill for your agent's
-instructions.
+gives one block to paste into any Claude agent: the server's URL, the `claude mcp add`
+line, and how to use the tools.
 
 Tools: `search_meetings` (full-text across everything), `list_meetings`, `get_meeting`
 (notes + summary), `get_transcript` (word-for-word, paged). Point the server at a

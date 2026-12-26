@@ -109,3 +109,16 @@ for (let i = 0; i < 5; i++) w2.addFace("b", { ...at, jpg: jpg("B") });
 assert.strictEqual(w2.bestFace("a"), null);
 assert.strictEqual(w2.bestFace("b").jpg.toString(), "B");
 console.log("ok: contested face position goes to the name seen there most, the other gets none");
+
+// a line no turn covers loses the number it had (from the live pass or an
+// earlier run): after renumbering it would point at somebody else
+const { labelSegments } = require("../server/diarize");
+const lab = [
+  { t: 0, end: 5, who: "them", speaker: 3, text: "a" },
+  { t: 20, end: 25, who: "them", speaker: 2, text: "b" },
+  { t: 30, end: 35, who: "me", text: "c" },
+];
+const labUsed = labelSegments(lab, [{ start: 0, end: 10, speaker: 0 }]);
+assert.deepStrictEqual([...labUsed], [1]);
+assert.deepStrictEqual(lab.map((x) => x.speaker), [1, undefined, undefined]);
+console.log("ok: a line outside every turn drops its old speaker number");

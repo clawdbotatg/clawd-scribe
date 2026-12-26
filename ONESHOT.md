@@ -353,7 +353,7 @@ match), `list_meetings`, `get_meeting`, `get_transcript` (paged). Read the
 data folder directly so it works with the daemon down (stdio transport), and
 also serve MCP over HTTP from the daemon at `/mcp` so hooking it up is one
 `claude mcp add --transport http` line. Give the UI a "Connect Claude" button
-that prints the exact command with absolute paths filled in — and use the
+that prints the exact `claude mcp add` line — and use the
 LAN URL, not localhost, so it works from other machines. Remember: GUI-app
 MCP configs need an absolute `node` path.
 

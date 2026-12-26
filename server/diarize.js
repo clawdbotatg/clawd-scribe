@@ -67,6 +67,10 @@ function labelSegments(segments, turns) {
       const best = [...bySpeaker.entries()].sort((a, b) => b[1] - a[1])[0][0];
       seg.speaker = best + 1; // display ids are 1-based
       used.add(best + 1);
+    } else {
+      // no turn here: a number from the live pass or an earlier run would now
+      // point at somebody else
+      delete seg.speaker;
     }
   }
   return used;
@@ -117,7 +121,7 @@ function autoNameSpeakers(meta, turns, vision, segments, config) {
   // names and headings inside the highlight too ("v In this file", 10-07).
   // Camera-off people stay "Speaker N" — unnamed beats misnamed.
   const rosterNames = new Set(
-    ((vision && vision.roster) || []).filter((r) => r.face || r.faceUnverified).map((r) => r.name.toLowerCase())
+    ((vision && vision.roster) || []).filter((r) => r.face).map((r) => r.name.toLowerCase())
   );
   const votes = new Map(); // sid -> Map(name -> overlap seconds)
   for (const turn of turns) {
@@ -245,4 +249,4 @@ async function diarizeMeeting(id, store, config) {
   return { meta, segments, turnCount: turns.length, speakerCount: used.size, autoNames };
 }
 
-module.exports = { diarizeMeeting, modelsAvailable, autoNameSpeakers, selfNameKeys, carryNames };
+module.exports = { diarizeMeeting, labelSegments, modelsAvailable, autoNameSpeakers, selfNameKeys, carryNames };
